@@ -8,6 +8,22 @@ const EVENTS = [
 
 export const SANDBUS_REPORT_DAYS = [-1, 1, 7, 30, 90];
 
+function dateRange(days) {
+  if (!SANDBUS_REPORT_DAYS.includes(days)) throw new RangeError('Invalid date range');
+  return days === -1
+    ? [{ startDate: 'yesterday', endDate: 'yesterday' }]
+    : [{ startDate: days === 1 ? 'today' : `${days - 1}daysAgo`, endDate: 'today' }];
+}
+
+const BREAKDOWN_LIMIT = 200;
+const LEVEL_REACH_LIMIT = 1000;
+const BREAKDOWNS = [
+  ['regions', ['country', 'city'], ['newUsers', 'activeUsers', 'sessions']],
+  ['devices', ['platform', 'appVersion', 'deviceCategory', 'mobileDeviceModel'], ['newUsers', 'activeUsers', 'sessions']],
+  ['sources', ['firstUserSource', 'firstUserMedium'], ['newUsers', 'activeUsers', 'sessions']],
+  ['levelReach', ['customEvent:sb_level', 'eventName'], ['totalUsers', 'eventCount']],
+];
+
 function count(value) {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < 0) throw new Error('Invalid Analytics count');
@@ -29,8 +45,10 @@ function normalizeReports(reports, days, now) {
     }).formatToParts(now).map(({ type, value }) => [type, value]));
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
     const restricted = daily.metadata?.subjectToThresholding || daily.metadata?.dataLossFromOtherRow;
-    dailyRows = Array.from({ length: days }, (_, index) => {
-      const date = new Date(today - (days - index - 1) * 86400000).toISOString().slice(0, 10);
+    const dayCount = days === -1 ? 1 : days;
+    const endDay = days === -1 ? today - 86400000 : today;
+    dailyRows = Array.from({ length: dayCount }, (_, index) => {
+      const date = new Date(endDay - (dayCount - index - 1) * 86400000).toISOString().slice(0, 10);
       return { date, ...(observedDays.get(date) || { active: restricted ? null : 0, new: restricted ? null : 0 }) };
     });
   }
@@ -79,12 +97,9 @@ export function createSandBusAnalytics(options) {
   const now = options?.now ?? Date.now;
 
   async function report(days) {
-    if (!SANDBUS_REPORT_DAYS.includes(days)) throw new RangeError('Invalid date range');
+    const dateRanges = dateRange(days);
     if (!configured) return { status: 'not_configured', days };
     const requestedAt = now();
-    const dateRanges = days === -1
-      ? [{ startDate: 'yesterday', endDate: 'yesterday' }]
-      : [{ startDate: days === 1 ? 'today' : `${days - 1}daysAgo`, endDate: 'today' }];
     const groups = ['platform', 'appVersion', 'customEvent:sb_level'].map(name => ({ name }));
     const { reports } = await query('batchRunReports', { requests: [
         { dateRanges, metrics: [{ name: 'activeUsers' }, { name: 'newUsers' }] },
@@ -126,20 +141,53 @@ export function createSandBusAnalytics(options) {
     return { status: 'ready', days, ...normalizeReports(reports, days, requestedAt) };
   }
 
+  report.breakdown = async function breakdown(days) {
+    const dateRanges = dateRange(days);
+    if (!configured) return { status: 'not_configured', days };
+    const { reports } = await query('batchRunReports', {
+      requests: BREAKDOWNS.map(([key, dimensions, metrics]) => ({
+        dateRanges,
+        dimensions: dimensions.map(name => ({ name })),
+        metrics: metrics.map(name => ({ name })),
+        orderBys: [{ metric: { metricName: metrics[0] }, desc: true }],
+        limit: String(key === 'levelReach' ? LEVEL_REACH_LIMIT : BREAKDOWN_LIMIT),
+        dimensionFilter: key === 'levelReach'
+          ? { filter: { fieldName: 'eventName', inListFilter: { values: EVENTS } } }
+          : undefined,
+      })),
+    });
+    if (!Array.isArray(reports) || reports.length !== BREAKDOWNS.length) {
+      throw new Error('Invalid Analytics breakdown reports');
+    }
+    return {
+      status: 'ready', days,
+      limited: reports.some((result, index) => result.metadata?.subjectToThresholding
+        || result.metadata?.dataLossFromOtherRow
+        || result.rowCount > (BREAKDOWNS[index][0] === 'levelReach' ? LEVEL_REACH_LIMIT : BREAKDOWN_LIMIT)),
+      ...Object.fromEntries(BREAKDOWNS.map(([key, , metrics], index) => [
+        key, (reports[index].rows ?? []).map(row => ({
+          dimensions: row.dimensionValues.map(item => item.value),
+          ...Object.fromEntries(metrics.map((metric, i) => [metric, count(row.metricValues[i]?.value)])),
+        })),
+      ])),
+    };
+  };
+
   report.realtime = async function realtime() {
     const minutes = 30;
     if (!configured) return { status: 'not_configured', minutes };
+    const realtimeEvents = [...EVENTS, 'first_open', 'session_start'];
     const data = await query('runRealtimeReport', {
       dimensions: [{ name: 'platform' }, { name: 'eventName' }],
       metrics: [{ name: 'eventCount' }],
       dimensionFilter: {
-        filter: { fieldName: 'eventName', inListFilter: { values: EVENTS } },
+        filter: { fieldName: 'eventName', inListFilter: { values: realtimeEvents } },
       },
     });
     const rows = [];
     for (const entry of data.rows ?? []) {
       const [platform, event] = entry.dimensionValues.map(item => item.value);
-      if (!['iOS', 'Android'].includes(platform) || !EVENTS.includes(event)) continue;
+      if (!['iOS', 'Android'].includes(platform) || !realtimeEvents.includes(event)) continue;
       rows.push({ platform, event, count: count(entry.metricValues[0]?.value) });
     }
     return { status: 'ready', minutes, rows };

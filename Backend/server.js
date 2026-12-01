@@ -2565,13 +2565,14 @@ async function route(req, res) {
       }
     }
 
-    if (req.method === 'GET' && url.pathname === '/v1/admin/products/sandbus/analytics') {
+    if (req.method === 'GET' && ['/v1/admin/products/sandbus/analytics', '/v1/admin/products/sandbus/analytics/breakdown'].includes(url.pathname)) {
       const days = Number(url.searchParams.get('days') || 7);
       if (!SANDBUS_REPORT_DAYS.includes(days)) {
         return jsonResponse(res, 400, { error: '请选择今天、昨天、最近 7、30 或 90 天' });
       }
       try {
-        return jsonResponse(res, 200, await sandBusAnalytics(days));
+        const report = url.pathname.endsWith('/breakdown') ? sandBusAnalytics.breakdown : sandBusAnalytics;
+        return jsonResponse(res, 200, await report(days));
       } catch {
         return jsonResponse(res, 503, { error: '暂时无法读取 Sand Bus 的 Firebase 报表，请稍后刷新。' });
       }

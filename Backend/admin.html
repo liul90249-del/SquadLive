@@ -632,6 +632,12 @@
           <h3>每日新增与活跃</h3>
           <div id="sandbusTrend"></div>
           <details><summary>查看每日数据</summary><div id="sandbusDaily" class="table-scroll" tabindex="0" role="region" aria-label="每日玩家数据"></div></details>
+          <h3>获客来源</h3>
+          <p class="sub">Firebase 首次来源与媒介。仅统计开启分析的玩家。</p>
+          <p id="sandbusBreakdownStatus" class="sub" role="status"></p>
+          <div id="sandbusSources" class="table-scroll"></div>
+          <h3>平台、设备与版本</h3>
+          <div id="sandbusDevices" class="table-scroll"></div>
         </div>
         <div class="panel" id="sandbusGameplayPanel" data-sandbus-view hidden>
           <div class="panel-head"><h2 tabindex="-1">关卡与事件</h2></div>
@@ -641,6 +647,9 @@
           <div id="sandbusProgress"></div>
           <details><summary>查看平台与版本明细</summary>
           <div id="sandbusLevels" class="table-scroll" tabindex="0" role="region" aria-label="按平台、版本与关卡查看玩法数据"></div></details>
+          <h3>每关各步骤触达玩家</h3>
+          <p class="sub">开局、接沙、通关、超时与重开分别按事件去重。每列独立统计，适合找卡关位置。</p>
+          <div id="sandbusLevelReach" class="table-scroll"></div>
           <h3>新版客户端事件统计</h3>
           <p id="sandbusPlayerEventsStatus" class="sub" role="status"></p>
           <div id="sandbusPlayerEventTotals" class="table-scroll"></div>
@@ -655,7 +664,11 @@
         </div>
         <div class="panel" id="sandbusIPPanel" data-sandbus-view hidden>
           <div class="panel-head"><h2 tabindex="-1">IP 与地区</h2></div>
-          <p class="sub">按所选范围内有连接记录的安装用户汇总。国家与地区由连接 IP 解析。</p>
+          <h3>Firebase 国家与城市</h3>
+          <p class="sub">以下为已开启分析玩家的地区汇总。地区由 Google 推断，同一玩家可能出现在多个地区。</p>
+          <div id="sandbusRegions" class="table-scroll"></div>
+          <h3>SquadLive 连接 IP 地区</h3>
+          <p class="sub">仅包含构建 84 及以后主动开启新版玩法分析的安装。汇总按最近连接的 IP 解析。</p>
           <p id="sandbusIPStatus" class="sub" role="status"></p>
           <div id="sandbusCountries" class="table-scroll"></div>
         </div>
@@ -1538,10 +1551,10 @@
         rows.innerHTML = table(
           ['平台', '事件', '次数'],
           report.rows.map(({ platform, event, count }) => {
-            const cells = [platform, sandBusEventLabels[event] ?? event, count];
+            const cells = [platform, ({ first_open: '首次打开', session_start: '开始会话' })[event] ?? sandBusEventLabels[event] ?? event, count];
             return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
           }),
-          '最近 30 分钟未收到玩法事件。可查看下方历史趋势；测试采集时，请在游戏设置中开启 Gameplay Analytics 后完成一次接沙。',
+          '最近 30 分钟暂无首次打开、会话或玩法事件。',
         );
       } catch (error) {
         if (state.product === 'sandbus' && version === sandBusRealtimeVersion) status.textContent = error.message;
@@ -1582,6 +1595,38 @@
             `<div class="sb-level-bar"><span>${label}</span><div><i class="sb-${key}-bar" style="width:${100 * values[key] / peak}%"></i></div><b>${values[key]}</b></div>`).join('')}</div></div>`).join('')}</div>`;
     }
 
+    function renderSandBusBreakdown(report) {
+      const label = value => value == null || value === '' || value === '(not set)' ? '未记录' : value;
+      const display = (id, headings, rows, empty = '所选日期暂无可展示数据。') => {
+        document.getElementById(id).innerHTML = table(headings, rows.map(row =>
+          `<tr>${row.map(cell => `<td>${escapeHTML(label(cell))}</td>`).join('')}</tr>`), empty);
+      };
+      const audience = ['首次打开玩家', '活跃玩家', '会话数'];
+      const breakdownMessage = report?.limited ? '部分明细受 Firebase 的数据阈值或行数限制。'
+        : report?.status === 'ready' ? '' : '暂时无法读取 Firebase 维度明细。';
+      document.getElementById('sandbusBreakdownStatus').textContent = breakdownMessage;
+      const list = key => (report?.[key] ?? []).map(({ dimensions, newUsers, activeUsers, sessions }) =>
+        [...dimensions, newUsers, activeUsers, sessions]);
+      const empty = report?.status === 'ready'
+        ? (report.limited ? '所选日期无可展示的明细，部分数据可能受限。' : '所选日期暂无可展示数据。')
+        : breakdownMessage;
+      display('sandbusSources', ['首次来源', '媒介', ...audience], list('sources'), empty);
+      display('sandbusDevices', ['平台', 'App 版本', '设备类别', '型号', ...audience], list('devices'), empty);
+      display('sandbusRegions', ['国家 / 地区', '城市', ...audience], list('regions'), empty);
+      const steps = ['sb_level_start', 'sb_first_transfer', 'sb_level_complete', 'sb_level_timeout', 'sb_restart'];
+      const perLevel = new Map();
+      for (const row of report?.levelReach ?? []) {
+        const [level, event] = row.dimensions;
+        if (!steps.includes(event)) continue;
+        const key = label(level);
+        if (!perLevel.has(key)) perLevel.set(key, {});
+        perLevel.get(key)[event] = row.totalUsers;
+      }
+      display('sandbusLevelReach', ['关卡', ...steps.map(event => sandBusEventLabels[event])],
+        [...perLevel].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+          .map(([level, counts]) => [level, ...steps.map(event => counts[event] ?? (report.limited ? '—' : 0))]), empty);
+    }
+
     let sandBusLoadVersion = 0;
     async function loadSandBus() {
       const version = ++sandBusLoadVersion;
@@ -1593,6 +1638,16 @@
       const progress = document.getElementById('sandbusProgress');
       const days = document.getElementById('sandbusDays').value;
       status.textContent = '正在读取 Firebase 数据…';
+      document.getElementById('sandbusBreakdownStatus').textContent = '正在读取维度明细…';
+      for (const id of ['sandbusSources', 'sandbusDevices', 'sandbusRegions', 'sandbusLevelReach']) {
+        document.getElementById(id).replaceChildren();
+      }
+      const breakdown = api(`/v1/admin/products/sandbus/analytics/breakdown?days=${days}`)
+        .then(result => {
+          if (state.product === 'sandbus' && version === sandBusLoadVersion) renderSandBusBreakdown(result);
+        }, () => {
+          if (state.product === 'sandbus' && version === sandBusLoadVersion) renderSandBusBreakdown(null);
+        });
       players.replaceChildren();
       levels.replaceChildren();
       trend.replaceChildren();
@@ -1617,7 +1672,7 @@
         document.getElementById('sandbusEventTotals').innerHTML = table(['事件', '触发次数'],Object.entries(sandBusEventLabels)
           .filter(([name]) => name !== 'app_open').map(([name,label]) => `<tr><td>${escapeHTML(label)}<br><small>${escapeHTML(name)}</small></td><td>${totals[name] ?? 0}</td></tr>`),'尚无玩法事件。');
         players.innerHTML = [
-          sandBusMetric('新增玩家', report.players.new, '所选时段首次打开'),
+          sandBusMetric('首次打开玩家', report.players.new, '仅限 Firebase 已采集'),
           sandBusMetric('活跃玩家', report.players.active, '所选时段去重人数'),
           sandBusMetric('开局次数', totals.sb_level_start ?? 0, '含重开后的再次开局'),
           sandBusMetric('通关次数', totals.sb_level_complete ?? 0, '已记录的关卡完成'),
@@ -1643,7 +1698,7 @@
         );
       } catch (error) {
         if (state.product === 'sandbus' && version === sandBusLoadVersion) status.textContent = error.message;
-      }
+      } finally { await breakdown; }
     }
 
     let catSwipeLoadVersion = 0;

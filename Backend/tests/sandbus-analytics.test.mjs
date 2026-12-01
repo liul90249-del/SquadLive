@@ -115,6 +115,7 @@ test('realtime reports request recent gameplay events and keep both mobile platf
         row('Android', 'sb_first_transfer', 3),
         row('Web', 'sb_first_transfer', 6),
         row('Android', 'session_start', 7),
+        row('iOS', 'first_open', 1),
       ] });
     },
   });
@@ -122,6 +123,8 @@ test('realtime reports request recent gameplay events and keep both mobile platf
     status: 'ready', minutes: 30, rows: [
       { platform: 'iOS', event: 'sb_first_transfer', count: 2 },
       { platform: 'Android', event: 'sb_first_transfer', count: 3 },
+      { platform: 'Android', event: 'session_start', count: 7 },
+      { platform: 'iOS', event: 'first_open', count: 1 },
     ],
   });
 });
@@ -140,8 +143,45 @@ test('daily suppressed dates remain unknown, while aggregate events survive miss
   });
   const result = await report(7);
   assert.equal(result.daily.at(-1).date, '2026-11-23');
+  assert.deepEqual((await report(-1)).daily, [{ date: '2026-11-22', active: null, new: null }]);
   assert.ok(result.daily.every(day => day.new === null && day.active === null));
   assert.equal(result.eventTotals.sb_level_complete, 2);
   assert.deepEqual(result.rows, []);
   assert.equal(result.limited, true);
+});
+
+test('breakdown returns acquisition, device, geography and unique level reach with coverage status', async () => {
+  const row = (dimensions, metrics) => ({
+    dimensionValues: dimensions.map(value => ({ value })),
+    metricValues: metrics.map(value => ({ value: String(value) })),
+  });
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url, options) {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      assert.match(url, /:batchRunReports$/);
+      const { requests } = JSON.parse(options.body);
+      assert.deepEqual(requests.map(request => request.dimensions.map(dimension => dimension.name)), [
+        ['country', 'city'],
+        ['platform', 'appVersion', 'deviceCategory', 'mobileDeviceModel'],
+        ['firstUserSource', 'firstUserMedium'],
+        ['customEvent:sb_level', 'eventName'],
+      ]);
+      requests.forEach(request => assert.deepEqual(request.dateRanges, [{ startDate: 'yesterday', endDate: 'yesterday' }]));
+      assert.ok(requests[3].dimensionFilter.filter.inListFilter.values.includes('sb_level_complete'));
+      return Response.json({ reports: [
+        { rows: [row(['United States', 'Seattle'], [8, 12, 15])] },
+        { rows: [row(['iOS', '1.0', 'mobile', 'iPhone 11'], [5, 7, 9])] },
+        { rows: [row(['(direct)', '(none)'], [2, 4, 6])] },
+        { metadata: { subjectToThresholding: true }, rows: [row(['L03', 'sb_level_complete'], [3, 4])] },
+      ] });
+    },
+  });
+  assert.deepEqual(await report.breakdown(-1), {
+    status: 'ready', days: -1, limited: true,
+    regions: [{ dimensions: ['United States', 'Seattle'], newUsers: 8, activeUsers: 12, sessions: 15 }],
+    devices: [{ dimensions: ['iOS', '1.0', 'mobile', 'iPhone 11'], newUsers: 5, activeUsers: 7, sessions: 9 }],
+    sources: [{ dimensions: ['(direct)', '(none)'], newUsers: 2, activeUsers: 4, sessions: 6 }],
+    levelReach: [{ dimensions: ['L03', 'sb_level_complete'], totalUsers: 3, eventCount: 4 }],
+  });
 });
