@@ -627,6 +627,10 @@
         </div>
         <div class="panel" id="sandbusOverviewPanel" data-sandbus-view>
           <div class="panel-head"><h2 tabindex="-1">玩家概览</h2></div>
+          <h3>最近 30 分钟</h3>
+          <p id="sandbusOverviewRealtimeStatus" class="sub" role="status"></p>
+          <div id="sandbusOverviewRealtime" class="sb-metrics"></div>
+          <h3>所选时段汇总</h3>
           <div id="sandbusPlayers" class="sb-metrics"></div>
           <p class="sub">仅统计开启游戏分析的玩家。新增玩家按 Firebase 首次打开记录，游戏无需注册。历史报表通常需要 24–48 小时完成处理。</p>
           <h3>每日新增与活跃</h3>
@@ -650,6 +654,10 @@
           <h3>每关各步骤触达玩家</h3>
           <p class="sub">开局、接沙、通关、超时与重开分别按事件去重。每列独立统计，适合找卡关位置。</p>
           <div id="sandbusLevelReach" class="table-scroll"></div>
+          <h3>首次接沙耗时</h3>
+          <p class="sub">从首次有效移车到第一粒沙入车，仅统计开局前已开启分析的尝试。</p>
+          <p id="sandbusFirstSandStatus" class="sub" role="status"></p>
+          <div id="sandbusFirstSand" class="table-scroll"></div>
           <h3>新版客户端事件统计</h3>
           <p id="sandbusPlayerEventsStatus" class="sub" role="status"></p>
           <div id="sandbusPlayerEventTotals" class="table-scroll"></div>
@@ -1534,20 +1542,36 @@
     };
 
     let sandBusRealtimeVersion = 0;
+    let sandBusRealtimeLoading = false;
+    setInterval(() => {
+      if (state.product === 'sandbus' && !document.hidden && !sandBusRealtimeLoading) loadSandBusRealtime();
+    }, 60000);
     async function loadSandBusRealtime() {
       const version = ++sandBusRealtimeVersion;
       const status = document.getElementById('sandbusRealtimeStatus');
       const rows = document.getElementById('sandbusRealtimeRows');
-      status.textContent = '正在读取实时事件…';
+      const overviewStatus = document.getElementById('sandbusOverviewRealtimeStatus');
+      const overview = document.getElementById('sandbusOverviewRealtime');
+      const showStatus = message => { status.textContent = overviewStatus.textContent = message; };
+      sandBusRealtimeLoading = true;
+      showStatus('正在读取实时事件…');
+      overview.replaceChildren();
       rows.replaceChildren();
       try {
         const report = await api('/v1/admin/products/sandbus/analytics/realtime');
         if (state.product !== 'sandbus' || version !== sandBusRealtimeVersion) return;
         if (report.status === 'not_configured') {
-          status.textContent = 'Firebase 报表读取尚待配置。';
+          showStatus('Firebase 报表读取尚待配置。');
           return;
         }
-        status.textContent = `Firebase 查询成功 · 已刷新 ${new Date().toLocaleTimeString()}`;
+        const counts = new Map();
+        for (const row of report.rows) counts.set(row.event, (counts.get(row.event) ?? 0) + row.count);
+        const keys = [
+          ['first_open', '首次打开'], ['session_start', '会话开始'],
+          ['sb_level_start', '开局'], ['sb_first_transfer', '首次接沙'],
+        ];
+        overview.innerHTML = keys.map(([event, name]) => sandBusMetric(name, counts.get(event) ?? 0, '事件次数')).join('');
+        showStatus(`Firebase 查询成功 · 已刷新 ${new Date().toLocaleTimeString()}${report.rows.length ? '' : ' · 暂无事件'}`);
         rows.innerHTML = table(
           ['平台', '事件', '次数'],
           report.rows.map(({ platform, event, count }) => {
@@ -1557,8 +1581,8 @@
           '最近 30 分钟暂无首次打开、会话或玩法事件。',
         );
       } catch (error) {
-        if (state.product === 'sandbus' && version === sandBusRealtimeVersion) status.textContent = error.message;
-      }
+        if (state.product === 'sandbus' && version === sandBusRealtimeVersion) showStatus(`实时查询失败 · ${error.message}`);
+      } finally { if (version === sandBusRealtimeVersion) sandBusRealtimeLoading = false; }
     }
 
     function sandBusMetric(label, value, detail) {
@@ -1648,6 +1672,20 @@
         }, () => {
           if (state.product === 'sandbus' && version === sandBusLoadVersion) renderSandBusBreakdown(null);
         });
+      const timingStatus = document.getElementById('sandbusFirstSandStatus');
+      const timingTable = document.getElementById('sandbusFirstSand');
+      timingStatus.textContent = '正在读取首接沙耗时…';
+      timingTable.replaceChildren();
+      const timing = api(`/v1/admin/products/sandbus/analytics/first-sand?days=${days}`).then(result => {
+        if (state.product !== 'sandbus' || version !== sandBusLoadVersion) return;
+        timingStatus.textContent = result.status !== 'ready' ? '报表尚待配置。' : result.limited ? '部分明细受 Firebase 报表限制。' : '';
+        timingTable.innerHTML = table(['关卡', '平台', '版本', '平均耗时', '样本数'], (result.rows ?? []).map(row => {
+          const cells = [row.level, row.platform, row.build, `${row.meanSeconds.toFixed(1)} 秒`, row.samples];
+          return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
+        }), '所选时段暂无可用样本。');
+      }, error => {
+        if (state.product === 'sandbus' && version === sandBusLoadVersion) timingStatus.textContent = `首接沙耗时暂不可读 · ${error.message}`;
+      });
       players.replaceChildren();
       levels.replaceChildren();
       trend.replaceChildren();
@@ -1698,7 +1736,7 @@
         );
       } catch (error) {
         if (state.product === 'sandbus' && version === sandBusLoadVersion) status.textContent = error.message;
-      } finally { await breakdown; }
+      } finally { await Promise.all([breakdown, timing]); }
     }
 
     let catSwipeLoadVersion = 0;

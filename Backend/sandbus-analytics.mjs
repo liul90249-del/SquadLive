@@ -173,6 +173,31 @@ export function createSandBusAnalytics(options) {
     };
   };
 
+  report.firstSand = async function firstSand(days) {
+    const dateRanges = dateRange(days);
+    if (!configured) return { status: 'not_configured', days };
+    const result = await query('runReport', {
+      dateRanges,
+      dimensions: ['platform', 'appVersion', 'customEvent:sb_level'].map(name => ({ name })),
+      metrics: ['averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds'].map(name => ({ name })),
+      dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_first_transfer' } } },
+      limit: String(MAX_ROWS),
+    });
+    const rows = [];
+    for (const entry of result.rows ?? []) {
+      const [platform, build, level] = entry.dimensionValues.map(item => item.value);
+      if (!['iOS', 'Android'].includes(platform) || !/^L(?:0[1-9]|[12]\d|30)$/.test(level)) continue;
+      const samples = count(entry.metricValues[1]?.value);
+      if (!samples) continue;
+      const meanSeconds = Number(entry.metricValues[0]?.value);
+      if (!Number.isFinite(meanSeconds) || meanSeconds < 0) throw new Error('Invalid first sand duration');
+      rows.push({ platform, build, level, samples, meanSeconds });
+    }
+    rows.sort((a, b) => a.level.localeCompare(b.level) || a.platform.localeCompare(b.platform) || a.build.localeCompare(b.build, undefined, { numeric: true }));
+    return { status: 'ready', days, rows, limited: Boolean(result.metadata?.subjectToThresholding
+      || result.metadata?.dataLossFromOtherRow || result.rowCount > MAX_ROWS) };
+  };
+
   report.realtime = async function realtime() {
     const minutes = 30;
     if (!configured) return { status: 'not_configured', minutes };
