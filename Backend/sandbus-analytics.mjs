@@ -15,6 +15,7 @@ function dateRange(days) {
     : [{ startDate: days === 1 ? 'today' : `${days - 1}daysAgo`, endDate: 'today' }];
 }
 
+const FIRST_SAND_METRICS = ['averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds'];
 const BREAKDOWN_LIMIT = 200;
 const LEVEL_REACH_LIMIT = 1000;
 const BREAKDOWNS = [
@@ -93,7 +94,7 @@ function normalizeReports(reports, days, now) {
 }
 
 export function createSandBusAnalytics(options) {
-  const { configured, query } = createAnalyticsDataClient(options);
+  const { configured, query, metadata } = createAnalyticsDataClient(options);
   const now = options?.now ?? Date.now;
 
   async function report(days) {
@@ -171,6 +172,41 @@ export function createSandBusAnalytics(options) {
         })),
       ])),
     };
+  };
+
+  report.firstSand = async function firstSand(days) {
+    const dateRanges = dateRange(days);
+    if (!configured) return { status: 'not_configured', days };
+    let result;
+    try {
+      result = await query('runReport', {
+        dateRanges,
+        dimensions: ['platform', 'appVersion', 'customEvent:sb_level'].map(name => ({ name })),
+        metrics: FIRST_SAND_METRICS.map(name => ({ name })),
+        dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_first_transfer' } } },
+        limit: String(MAX_ROWS),
+      });
+    } catch (error) {
+      if (error.cause?.httpStatus !== 400) throw error;
+      const available = await metadata();
+      if (!Array.isArray(available.metrics)) throw error;
+      const names = new Set(available.metrics.map(metric => metric.apiName));
+      if (FIRST_SAND_METRICS.every(name => names.has(name))) throw error;
+      return { status: 'metric_unavailable', days };
+    }
+    const rows = [];
+    for (const entry of result.rows ?? []) {
+      const [platform, build, level] = entry.dimensionValues.map(item => item.value);
+      if (!['iOS', 'Android'].includes(platform) || !/^L(?:0[1-9]|[12]\d|30)$/.test(level)) continue;
+      const samples = count(entry.metricValues[1]?.value);
+      if (!samples) continue;
+      const meanSeconds = Number(entry.metricValues[0]?.value);
+      if (!Number.isFinite(meanSeconds) || meanSeconds < 0) throw new Error('Invalid first sand duration');
+      rows.push({ platform, build, level, samples, meanSeconds });
+    }
+    rows.sort((a, b) => a.level.localeCompare(b.level) || a.platform.localeCompare(b.platform) || a.build.localeCompare(b.build, undefined, { numeric: true }));
+    return { status: 'ready', days, rows, limited: Boolean(result.metadata?.subjectToThresholding
+      || result.metadata?.dataLossFromOtherRow || result.rowCount > MAX_ROWS) };
   };
 
   report.realtime = async function realtime() {

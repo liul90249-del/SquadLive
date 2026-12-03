@@ -185,3 +185,65 @@ test('breakdown returns acquisition, device, geography and unique level reach wi
     levelReach: [{ dimensions: ['L03', 'sb_level_complete'], totalUsers: 3, eventCount: 4 }],
   });
 });
+
+test('first sand timings use only valid measured mobile level samples', async () => {
+  const row = (dimensions, metrics) => ({
+    dimensionValues: dimensions.map(value => ({ value })),
+    metricValues: metrics.map(value => ({ value: String(value) })),
+  });
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url, options) {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      assert.match(url, /:runReport$/);
+      const request = JSON.parse(options.body);
+      assert.equal(request.dimensionFilter.filter.stringFilter.value, 'sb_first_transfer');
+      assert.deepEqual(request.metrics.map(metric => metric.name), [
+        'averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds',
+      ]);
+      return Response.json({ rows: [
+        row(['Android','1.0','L03'], [2.5, 3]),
+        row(['iOS','1.0','L01'], [0, 0]),
+        row(['Web','1.0','L03'], [4, 7]),
+        row(['iOS','1.0','(not set)'], [1, 1]),
+      ] });
+    },
+  });
+  assert.deepEqual(await report.firstSand(7), {
+    status: 'ready', days: 7, limited: false,
+    rows: [{ platform: 'Android', build: '1.0', level: 'L03', samples: 3, meanSeconds: 2.5 }],
+  });
+});
+
+test('distinguishes an unavailable first-sand metric from API errors and empty samples', async () => {
+  for (const testCase of [
+    { http: 400, metadata: [], status: 'metric_unavailable', readMetadata: true },
+    { http: 400, metadata: [
+      { apiName: 'averageCustomEvent:sb_first_sand_seconds' },
+      { apiName: 'countCustomEvent:sb_first_sand_seconds' },
+    ], status: 'error', readMetadata: true },
+    { http: 403, status: 'error', readMetadata: false },
+    { http: 200, status: 'ready', readMetadata: false },
+  ]) {
+    const { http, metadata, status, readMetadata } = testCase;
+    let metadataCalls = 0;
+    const report = createSandBusAnalytics({
+      propertyId: '563966794', credentialsJson,
+      async fetcher(url, options) {
+        if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+        if (url.endsWith('/metadata')) {
+          assert.equal(options.headers.authorization, 'Bearer test-token');
+          assert.equal(options.method, undefined);
+          metadataCalls += 1;
+          return Response.json({ metrics: metadata });
+        }
+        assert.match(url, /:runReport$/);
+        return Response.json(http === 200 ? {} : { error: 'simulated' }, { status: http });
+      },
+    });
+    if (status === 'error') await assert.rejects(report.firstSand(7), /Analytics report unavailable/);
+    else if (status === 'metric_unavailable') assert.deepEqual(await report.firstSand(7), { status, days: 7 });
+    else assert.deepEqual(await report.firstSand(7), { status, days: 7, rows: [], limited: false });
+    assert.equal(metadataCalls, Number(readMetadata));
+  }
+});
