@@ -60,20 +60,29 @@ export function createAnalyticsDataClient({
     return inFlightToken;
   }
 
-  async function query(method, body) {
+  async function request(path, options = {}) {
     const bearer = await token();
-    const response = await fetcher(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:${method}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+    const response = await fetcher(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}${path}`, {
+      ...options,
+      headers: { ...options.headers, authorization: `Bearer ${bearer}` },
       signal: AbortSignal.timeout(8000),
-      body: JSON.stringify(body),
     });
     if (!response.ok) {
       if (response.status === 401) cachedToken = undefined;
-      throw new Error('Analytics report unavailable');
+      throw new Error('Analytics report unavailable', { cause: { httpStatus: response.status } });
     }
     return response.json();
   }
 
-  return { configured, query };
+  function query(method, body) {
+    return request(`:${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function metadata() { return request('/metadata'); }
+
+  return { configured, query, metadata };
 }

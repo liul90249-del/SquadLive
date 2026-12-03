@@ -1678,7 +1678,13 @@
       timingTable.replaceChildren();
       const timing = api(`/v1/admin/products/sandbus/analytics/first-sand?days=${days}`).then(result => {
         if (state.product !== 'sandbus' || version !== sandBusLoadVersion) return;
-        timingStatus.textContent = result.status !== 'ready' ? '报表尚待配置。' : result.limited ? '部分明细受 Firebase 报表限制。' : '';
+        if (result.status !== 'ready') {
+          timingStatus.textContent = result.status === 'metric_unavailable'
+            ? 'Firebase 尚未提供首次接沙耗时指标。请核对指标注册及同步状态。'
+            : 'Firebase 报表读取尚待配置。';
+          return;
+        }
+        timingStatus.textContent = result.limited ? '部分明细受 Firebase 报表限制。' : '';
         timingTable.innerHTML = table(['关卡', '平台', '版本', '平均耗时', '样本数'], (result.rows ?? []).map(row => {
           const cells = [row.level, row.platform, row.build, `${row.meanSeconds.toFixed(1)} 秒`, row.samples];
           return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
