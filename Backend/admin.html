@@ -287,6 +287,8 @@
       border-bottom: 1px solid var(--line);
       background: var(--panel2);
     }
+    .sandbus-history-filters { flex-wrap: wrap; }
+    .sandbus-history-filters label { display: grid; gap: 4px; }
     .panel-head h2 {
       margin: 0;
       font-size: 16px;
@@ -612,7 +614,7 @@
       </section>
       <section class="section" id="section-sandbus">
         <div class="panel" id="sandbusRangePanel">
-          <div class="panel-head">
+          <form id="sandbusHistoryFilters" class="panel-head sandbus-history-filters">
             <label for="sandbusDays">统计范围
               <select id="sandbusDays">
                 <option value="1">今天</option>
@@ -622,7 +624,21 @@
                 <option value="90">最近 90 天</option>
               </select>
             </label>
-          </div>
+            <label for="sandbusHistoryPlatform">平台
+              <select id="sandbusHistoryPlatform">
+                <option value="">全部</option>
+                <option value="iOS">iOS</option>
+                <option value="Android">Android</option>
+              </select>
+            </label>
+            <label for="sandbusHistoryVersion">App 版本
+              <input id="sandbusHistoryVersion" maxlength="32" autocomplete="off" placeholder="如 1.0" pattern="[a-zA-Z0-9][a-zA-Z0-9._+\-]{0,31}">
+            </label>
+            <label for="sandbusHistoryCountry">国家 / 地区
+              <input id="sandbusHistoryCountry" maxlength="2" autocomplete="off" placeholder="如 US" pattern="[A-Za-z]{2}" title="两位国家或地区代码">
+            </label>
+            <button type="submit">筛选历史</button>
+          </form>
           <p id="sandbusStatus" class="sub" role="status"></p>
         </div>
         <div class="panel" id="sandbusOverviewPanel" data-sandbus-view>
@@ -645,7 +661,7 @@
         </div>
         <div class="panel" id="sandbusGameplayPanel" data-sandbus-view hidden>
           <div class="panel-head"><h2 tabindex="-1">关卡与事件</h2></div>
-          <h3>Firebase 事件统计</h3><div id="sandbusEventTotals" class="table-scroll"></div>
+          <h3>Firebase 事件统计</h3><p class="sub">同一玩家在所选范围内多次触发同一事件，人数只计一次。</p><div id="sandbusEventTotals" class="table-scroll"></div>
           <h3>关卡表现</h3>
           <p class="sub">柱形表示事件次数，同一玩家重开会产生多次开局。关卡详情按平台和版本列在下方。</p>
           <div id="sandbusProgress"></div>
@@ -786,6 +802,10 @@
     document.getElementById("refresh").onclick = () => loadAll();
     document.getElementById('catswipeDays').onchange = () => loadCatSwipe();
     document.getElementById('sandbusDays').onchange = () => Promise.all([loadSandBus(), loadSandBusUsers()]);
+    document.getElementById('sandbusHistoryFilters').onsubmit = event => {
+      event.preventDefault();
+      return loadSandBus();
+    };
     document.getElementById('sandbusRealtimeRefresh').onclick = () => loadSandBusRealtime();
     document.getElementById("searchUsers").onclick = () => loadUsers(true);
     document.getElementById("userQuery").addEventListener("keydown", (event) => {
@@ -1591,9 +1611,12 @@
 
     function sandBusTrend(daily) {
       if (!daily.length) return '<p class="sub">尚无每日玩家记录。</p>';
-      const highest = Math.max(0, ...daily.flatMap(day => [day.new ?? 0, day.active ?? 0]));
+      const counts = daily.flatMap(day => [day.new, day.active]).filter(Number.isFinite);
+      if (!counts.length) return '<p class="sub">所选时段的每日人数受 Firebase 报表限制。</p>';
+      const highest = Math.max(...counts);
       const peak = Math.max(1, highest);
-      return `<div class="sb-legend"><span class="sb-new">新增玩家</span><span class="sb-active">活跃玩家</span><span>每日最高 ${highest} 人</span></div>
+      const summary = daily.some(day => day.new == null || day.active == null) ? '已显示日期最高' : '每日最高';
+      return `<div class="sb-legend"><span class="sb-new">新增玩家</span><span class="sb-active">活跃玩家</span><span>${summary} ${highest} 人</span></div>
         <div class="sb-trend" role="img" aria-label="每日新增与活跃玩家柱形图，具体数字可展开查看每日数据">
           ${daily.map(({ date, new: added, active }) => `<div class="sb-day" title="${escapeHTML(date)} · 新增 ${added ?? '受限'} · 活跃 ${active ?? '受限'}">
             <div class="sb-day-bars"><i class="sb-new-bar" style="height:${100 * (added ?? 0) / peak}%"></i><i class="sb-active-bar" style="height:${100 * (active ?? 0) / peak}%"></i></div>
@@ -1601,22 +1624,24 @@
         </div>`;
     }
 
-    function sandBusProgress(rows) {
+    function sandBusProgress(rows, limited) {
       const levels = new Map();
       for (const { level, events } of rows) {
         const label = level && level !== '(not set)' ? level : '未记录关卡';
         if (!levels.has(label)) levels.set(label, { start: 0, complete: 0, timeout: 0 });
         const entry = levels.get(label);
-        entry.start += events.sb_level_start ?? 0;
-        entry.complete += events.sb_level_complete ?? 0;
-        entry.timeout += events.sb_level_timeout ?? 0;
+        for (const [column, event] of [['start', 'sb_level_start'], ['complete', 'sb_level_complete'], ['timeout', 'sb_level_timeout']]) {
+          if (events[event] == null && limited) entry[column] = null;
+          else if (entry[column] !== null) entry[column] += events[event] ?? 0;
+        }
       }
-      if (!levels.size) return '<p class="sub">所选时间内暂无关卡记录。可切换到最近 90 天查看较早的数据。</p>';
+      if (!levels.size) return limited ? '<p class="sub">所选时段的关卡记录受 Firebase 报表限制。</p>'
+        : '<p class="sub">所选时间内暂无关卡记录。可切换到最近 90 天查看较早的数据。</p>';
       const peak = Math.max(1, ...[...levels.values()].flatMap(entry => Object.values(entry)));
       return `<div class="sb-legend"><span class="sb-new">开局</span><span class="sb-complete">通关</span><span class="sb-timeout">超时</span></div>
         <div class="sb-level-chart">${[...levels].map(([level, values]) => `<div class="sb-level-row"><strong>${escapeHTML(level)}</strong>
           <div>${[['start', '开局'], ['complete', '通关'], ['timeout', '超时']].map(([key, label]) =>
-            `<div class="sb-level-bar"><span>${label}</span><div><i class="sb-${key}-bar" style="width:${100 * values[key] / peak}%"></i></div><b>${values[key]}</b></div>`).join('')}</div></div>`).join('')}</div>`;
+            `<div class="sb-level-bar"><span>${label}</span><div><i class="sb-${key}-bar" style="width:${100 * (values[key] ?? 0) / peak}%"></i></div><b>${values[key] ?? '—'}</b></div>`).join('')}</div></div>`).join('')}</div>`;
     }
 
     function renderSandBusBreakdown(report) {
@@ -1646,9 +1671,10 @@
         if (!perLevel.has(key)) perLevel.set(key, {});
         perLevel.get(key)[event] = row.totalUsers;
       }
+      const reachEmpty = report?.unavailable?.includes('levelReach') ? 'Firebase 尚未提供关卡维度。' : empty;
       display('sandbusLevelReach', ['关卡', ...steps.map(event => sandBusEventLabels[event])],
         [...perLevel].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-          .map(([level, counts]) => [level, ...steps.map(event => counts[event] ?? (report.limited ? '—' : 0))]), empty);
+          .map(([level, counts]) => [level, ...steps.map(event => counts[event] ?? (report.limited ? '—' : 0))]), reachEmpty);
     }
 
     let sandBusLoadVersion = 0;
@@ -1660,13 +1686,22 @@
       const trend = document.getElementById('sandbusTrend');
       const daily = document.getElementById('sandbusDaily');
       const progress = document.getElementById('sandbusProgress');
+      const eventTotals = document.getElementById('sandbusEventTotals');
       const days = document.getElementById('sandbusDays').value;
+      const filters = new URLSearchParams({ days });
+      const platform = document.getElementById('sandbusHistoryPlatform').value;
+      const versionFilter = document.getElementById('sandbusHistoryVersion').value.trim();
+      const country = document.getElementById('sandbusHistoryCountry').value.trim().toUpperCase();
+      if (platform) filters.set('platform', platform);
+      if (versionFilter) filters.set('version', versionFilter);
+      if (country) filters.set('country', country);
+      const scope = [platform, versionFilter && `版本 ${versionFilter}`, country && `地区 ${country}`].filter(Boolean).join(' / ');
       status.textContent = '正在读取 Firebase 数据…';
       document.getElementById('sandbusBreakdownStatus').textContent = '正在读取维度明细…';
       for (const id of ['sandbusSources', 'sandbusDevices', 'sandbusRegions', 'sandbusLevelReach']) {
         document.getElementById(id).replaceChildren();
       }
-      const breakdown = api(`/v1/admin/products/sandbus/analytics/breakdown?days=${days}`)
+      const breakdown = api(`/v1/admin/products/sandbus/analytics/breakdown?${filters}`)
         .then(result => {
           if (state.product === 'sandbus' && version === sandBusLoadVersion) renderSandBusBreakdown(result);
         }, () => {
@@ -1676,12 +1711,14 @@
       const timingTable = document.getElementById('sandbusFirstSand');
       timingStatus.textContent = '正在读取首接沙耗时…';
       timingTable.replaceChildren();
-      const timing = api(`/v1/admin/products/sandbus/analytics/first-sand?days=${days}`).then(result => {
+      const timing = api(`/v1/admin/products/sandbus/analytics/first-sand?${filters}`).then(result => {
         if (state.product !== 'sandbus' || version !== sandBusLoadVersion) return;
         if (result.status !== 'ready') {
           timingStatus.textContent = result.status === 'metric_unavailable'
             ? 'Firebase 尚未提供首次接沙耗时指标。请核对指标注册及同步状态。'
-            : 'Firebase 报表读取尚待配置。';
+            : result.status === 'level_dimension_unavailable'
+              ? 'Firebase 尚未提供关卡维度，暂时无法按关卡显示耗时。'
+              : 'Firebase 报表读取尚待配置。';
           return;
         }
         timingStatus.textContent = result.limited ? '部分明细受 Firebase 报表限制。' : '';
@@ -1697,51 +1734,63 @@
       trend.replaceChildren();
       daily.replaceChildren();
       progress.replaceChildren();
+      eventTotals.replaceChildren();
       try {
-        const report = await api(`/v1/admin/products/sandbus/analytics?days=${days}`);
+        const report = await api(`/v1/admin/products/sandbus/analytics?${filters}`);
         if (state.product !== 'sandbus' || version !== sandBusLoadVersion) return;
         if (report.status === 'not_configured') {
           status.textContent = 'Firebase 报表读取尚待配置。';
           return;
         }
+        const levelUnavailable = report.unavailable?.includes('levels');
         status.textContent = [
           report.timeZone && `统计时区 ${report.timeZone}`,
           report.limited && '部分数据受 Analytics 报表限制',
           `已刷新 ${new Date().toLocaleTimeString()}`,
           'Firebase 查询成功',
+          scope && `筛选 ${scope}`,
+          levelUnavailable && '关卡维度尚未可用',
+          !levelUnavailable && report.unavailable?.includes('shakerGain') && '松沙装载提升指标尚未可用',
         ].filter(Boolean).join(' · ');
         const latestDay = [...report.daily].reverse().find(day => (day.active ?? 0) > 0 || (day.new ?? 0) > 0);
         if (latestDay) status.textContent += ` · 最近有玩家记录的日期 ${latestDay.date}`;
         const totals = report.eventTotals;
-        document.getElementById('sandbusEventTotals').innerHTML = table(['事件', '触发次数'],Object.entries(sandBusEventLabels)
-          .filter(([name]) => name !== 'app_open').map(([name,label]) => `<tr><td>${escapeHTML(label)}<br><small>${escapeHTML(name)}</small></td><td>${totals[name] ?? 0}</td></tr>`),'尚无玩法事件。');
+        const missingEventCount = report.eventTotalsLimited ? '—' : 0;
+        eventTotals.innerHTML = table(['事件', '触发次数', '去重玩家数'], Object.entries(sandBusEventLabels)
+          .filter(([name]) => name !== 'app_open').map(([name, label]) => {
+            const count = totals[name] ?? missingEventCount;
+            const users = report.eventUsers?.[name] ?? (report.eventUsers ? missingEventCount : '—');
+            return `<tr><td>${escapeHTML(label)}<br><small>${escapeHTML(name)}</small></td><td>${count}</td><td>${users}</td></tr>`;
+          }), '尚无玩法事件。');
         players.innerHTML = [
-          sandBusMetric('首次打开玩家', report.players.new, '仅限 Firebase 已采集'),
-          sandBusMetric('活跃玩家', report.players.active, '所选时段去重人数'),
-          sandBusMetric('开局次数', totals.sb_level_start ?? 0, '含重开后的再次开局'),
-          sandBusMetric('通关次数', totals.sb_level_complete ?? 0, '已记录的关卡完成'),
-          sandBusMetric('超时次数', totals.sb_level_timeout ?? 0, '已记录的倒计时结束'),
+          sandBusMetric('首次打开玩家', report.players.new ?? '—', '仅限 Firebase 已采集'),
+          sandBusMetric('活跃玩家', report.players.active ?? '—', '所选时段去重人数'),
+          sandBusMetric('开局次数', totals.sb_level_start ?? missingEventCount, '含重开后的再次开局'),
+          sandBusMetric('通关次数', totals.sb_level_complete ?? missingEventCount, '已记录的关卡完成'),
+          sandBusMetric('超时次数', totals.sb_level_timeout ?? missingEventCount, '已记录的倒计时结束'),
         ].join('');
         trend.innerHTML = sandBusTrend(report.daily);
         daily.innerHTML = table(['日期', '新增玩家', '活跃玩家'], [...report.daily].reverse().map(day =>
           `<tr><td>${escapeHTML(day.date)}</td><td>${escapeHTML(day.new ?? '受限')}</td><td>${escapeHTML(day.active ?? '受限')}</td></tr>`), '尚无每日记录。');
-        progress.innerHTML = sandBusProgress(report.rows);
+        if (!levelUnavailable) progress.innerHTML = sandBusProgress(report.rows, report.levelEventsLimited);
         const detailedStarts = report.rows.reduce((sum, row) => sum + (row.events.sb_level_start ?? 0), 0);
-        if ((totals.sb_level_start ?? 0) > detailedStarts) {
+        if (!levelUnavailable && (totals.sb_level_start ?? 0) > detailedStarts) {
           status.textContent += ' · 部分开局尚未出现在关卡明细中，请等待关卡维度处理完成';
         }
+        const missingLevelEventCount = report.levelEventsLimited ? '—' : 0;
         levels.innerHTML = table(
           ['关卡', '平台', '版本', ...Object.entries(sandBusEventLabels).filter(([key]) => key !== 'app_open').map(([, label]) => label), '平均装载提升'],
           report.rows.map(({ level, platform, build, events, meanShakerGain }) => {
             const gain = meanShakerGain === null ? '—' : `${meanShakerGain.toFixed(1)} 个百分点`;
             const levelLabel = level && level !== '(not set)' ? level : '未记录关卡';
-            const cells = [levelLabel, platform, build, ...Object.keys(sandBusEventLabels).filter(key => key !== 'app_open').map(key => events[key] ?? 0), gain];
+            const cells = [levelLabel, platform, build, ...Object.keys(sandBusEventLabels).filter(key => key !== 'app_open').map(key => events[key] ?? missingLevelEventCount), gain];
             return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
           }),
-          '所选时段暂无关卡事件。',
+          levelUnavailable ? 'Firebase 尚未提供关卡维度。'
+            : report.levelEventsLimited ? '所选时段的关卡事件受 Firebase 报表限制。' : '所选时段暂无关卡事件。',
         );
       } catch (error) {
-        if (state.product === 'sandbus' && version === sandBusLoadVersion) status.textContent = error.message;
+        if (state.product === 'sandbus' && version === sandBusLoadVersion) status.textContent = `历史查询失败 · ${error.message}`;
       } finally { await Promise.all([breakdown, timing]); }
     }
 

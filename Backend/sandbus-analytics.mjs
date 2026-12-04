@@ -15,6 +15,29 @@ function dateRange(days) {
     : [{ startDate: days === 1 ? 'today' : `${days - 1}daysAgo`, endDate: 'today' }];
 }
 
+export function sandBusHistoryFilters(params) {
+  const platform = (params.get('platform') || '').trim();
+  const version = (params.get('version') || '').trim();
+  const country = (params.get('country') || '').trim().toUpperCase();
+  if (platform && !['iOS', 'Android'].includes(platform)) throw new RangeError('请选择 iOS 或 Android');
+  if (version && !/^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$/.test(version)) throw new RangeError('请输入有效的 App 版本');
+  if (country && !/^[A-Z]{2}$/.test(country)) throw new RangeError('请输入两位国家或地区代码，例如 US');
+  return Object.entries({ platform, appVersion: version, countryId: country })
+    .filter(([, value]) => value)
+    .map(([fieldName, value]) => ({
+      filter: { fieldName, stringFilter: { matchType: 'EXACT', value, caseSensitive: true } },
+    }));
+}
+
+function applyHistoryFilters(request, filters) {
+  if (!filters.length) return request;
+  const expressions = request.dimensionFilter ? [...filters, request.dimensionFilter] : filters;
+  const dimensionFilter = expressions.length === 1 ? expressions[0] : { andGroup: { expressions } };
+  return { ...request, dimensionFilter };
+}
+
+const LEVEL_DIMENSION = 'customEvent:sb_level';
+const SHAKER_METRICS = ['averageCustomEvent:sb_gain_pct', 'countCustomEvent:sb_gain_pct'];
 const FIRST_SAND_METRICS = ['averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds'];
 const BREAKDOWN_LIMIT = 200;
 const LEVEL_REACH_LIMIT = 1000;
@@ -22,13 +45,18 @@ const BREAKDOWNS = [
   ['regions', ['country', 'city'], ['newUsers', 'activeUsers', 'sessions']],
   ['devices', ['platform', 'appVersion', 'deviceCategory', 'mobileDeviceModel'], ['newUsers', 'activeUsers', 'sessions']],
   ['sources', ['firstUserSource', 'firstUserMedium'], ['newUsers', 'activeUsers', 'sessions']],
-  ['levelReach', ['customEvent:sb_level', 'eventName'], ['totalUsers', 'eventCount']],
+  ['levelReach', [LEVEL_DIMENSION, 'eventName'], ['totalUsers', 'eventCount']],
 ];
 
 function count(value) {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < 0) throw new Error('Invalid Analytics count');
   return number;
+}
+
+function reportIsLimited(report) {
+  return Boolean(report.metadata?.subjectToThresholding
+    || report.metadata?.dataLossFromOtherRow || report.rowCount > MAX_ROWS);
 }
 
 function normalizeReports(reports, days, now) {
@@ -45,7 +73,7 @@ function normalizeReports(reports, days, now) {
       timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     }).formatToParts(now).map(({ type, value }) => [type, value]));
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-    const restricted = daily.metadata?.subjectToThresholding || daily.metadata?.dataLossFromOtherRow;
+    const restricted = reportIsLimited(daily);
     const dayCount = days === -1 ? 1 : days;
     const endDay = days === -1 ? today - 86400000 : today;
     dailyRows = Array.from({ length: dayCount }, (_, index) => {
@@ -55,14 +83,19 @@ function normalizeReports(reports, days, now) {
   }
   dailyRows.sort((a, b) => a.date.localeCompare(b.date));
   const eventTotals = {};
+  const eventUsers = {};
+  const eventTotalsLimited = reportIsLimited(totals);
   for (const entry of totals.rows ?? []) {
     const event = entry.dimensionValues[0].value;
-    if (EVENTS.includes(event)) eventTotals[event] = count(entry.metricValues[0]?.value);
+    if (!EVENTS.includes(event)) continue;
+    eventTotals[event] = count(entry.metricValues[0]?.value);
+    eventUsers[event] = count(entry.metricValues[1]?.value);
   }
   const audienceValues = audience.rows?.[0]?.metricValues;
+  const missingAudienceCount = reportIsLimited(audience) ? null : 0;
   const players = audienceValues
     ? { active: count(audienceValues[0]?.value), new: count(audienceValues[1]?.value) }
-    : { active: 0, new: 0 };
+    : { active: missingAudienceCount, new: missingAudienceCount };
   const rows = new Map();
   for (const entry of gameplay.rows ?? []) {
     const [platform, build, level, event] = entry.dimensionValues.map(item => item.value);
@@ -83,12 +116,14 @@ function normalizeReports(reports, days, now) {
     players,
     daily: dailyRows,
     eventTotals,
+    eventUsers,
+    eventTotalsLimited,
+    levelEventsLimited: reportIsLimited(gameplay),
     rows: [...rows.values()].sort((a, b) =>
       a.level.localeCompare(b.level, undefined, { numeric: true })
       || a.platform.localeCompare(b.platform)
       || a.build.localeCompare(b.build, undefined, { numeric: true })),
-    limited: reports.some(report => report.metadata?.subjectToThresholding
-      || report.metadata?.dataLossFromOtherRow || report.rowCount > MAX_ROWS),
+    limited: reports.some(reportIsLimited),
     timeZone,
   };
 }
@@ -97,12 +132,37 @@ export function createSandBusAnalytics(options) {
   const { configured, query, metadata } = createAnalyticsDataClient(options);
   const now = options?.now ?? Date.now;
 
-  async function report(days) {
+  async function batchWithOptionalReports(requests, optionalReports, filters) {
+    requests = requests.map(request => applyHistoryFilters(request, filters));
+    try {
+      return await query('batchRunReports', { requests });
+    } catch (error) {
+      if (error.cause?.httpStatus !== 400) throw error;
+      const schema = await metadata();
+      const hasLevel = schema.dimensions?.some(({ apiName }) => apiName === LEVEL_DIMENSION);
+      const hasGain = Array.isArray(schema.metrics)
+        ? SHAKER_METRICS.every(name => schema.metrics.some(({ apiName }) => apiName === name))
+        : undefined;
+      const omitted = optionalReports.filter(({ needsGain }) => hasLevel === false || (needsGain && hasGain === false));
+      if (!omitted.length) throw error;
+      const indices = new Set(omitted.map(({ index }) => index));
+      const remaining = requests.filter((_, index) => !indices.has(index));
+      const { reports } = await query('batchRunReports', { requests: remaining });
+      if (!Array.isArray(reports) || reports.length !== remaining.length) throw new Error('Invalid Analytics reports');
+      let cursor = 0;
+      return {
+        reports: requests.map((_, index) => indices.has(index) ? {} : reports[cursor++]),
+        unavailable: omitted.map(({ name }) => name),
+      };
+    }
+  }
+
+  async function report(days, filters = []) {
     const dateRanges = dateRange(days);
     if (!configured) return { status: 'not_configured', days };
     const requestedAt = now();
-    const groups = ['platform', 'appVersion', 'customEvent:sb_level'].map(name => ({ name }));
-    const { reports } = await query('batchRunReports', { requests: [
+    const groups = ['platform', 'appVersion', LEVEL_DIMENSION].map(name => ({ name }));
+    const { reports, unavailable } = await batchWithOptionalReports([
         { dateRanges, metrics: [{ name: 'activeUsers' }, { name: 'newUsers' }] },
         {
           dateRanges,
@@ -116,10 +176,7 @@ export function createSandBusAnalytics(options) {
         {
           dateRanges,
           dimensions: groups,
-          metrics: [
-            { name: 'averageCustomEvent:sb_gain_pct' },
-            { name: 'countCustomEvent:sb_gain_pct' },
-          ],
+          metrics: SHAKER_METRICS.map(name => ({ name })),
           dimensionFilter: {
             filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_shaker_settled' } },
           },
@@ -135,18 +192,21 @@ export function createSandBusAnalytics(options) {
         {
           dateRanges,
           dimensions: [{ name: 'eventName' }],
-          metrics: [{ name: 'eventCount' }],
+          metrics: [{ name: 'eventCount' }, { name: 'totalUsers' }],
           dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: EVENTS } } },
         },
-    ] });
-    return { status: 'ready', days, ...normalizeReports(reports, days, requestedAt) };
+    ], [
+      { index: 1, name: 'levels' },
+      { index: 2, name: 'shakerGain', needsGain: true },
+    ], filters);
+    return { status: 'ready', days, ...normalizeReports(reports, days, requestedAt), ...(unavailable && { unavailable }) };
   }
 
-  report.breakdown = async function breakdown(days) {
+  report.breakdown = async function breakdown(days, filters = []) {
     const dateRanges = dateRange(days);
     if (!configured) return { status: 'not_configured', days };
-    const { reports } = await query('batchRunReports', {
-      requests: BREAKDOWNS.map(([key, dimensions, metrics]) => ({
+    const { reports, unavailable } = await batchWithOptionalReports(
+      BREAKDOWNS.map(([key, dimensions, metrics]) => ({
         dateRanges,
         dimensions: dimensions.map(name => ({ name })),
         metrics: metrics.map(name => ({ name })),
@@ -156,12 +216,15 @@ export function createSandBusAnalytics(options) {
           ? { filter: { fieldName: 'eventName', inListFilter: { values: EVENTS } } }
           : undefined,
       })),
-    });
+      [{ index: BREAKDOWNS.findIndex(([key]) => key === 'levelReach'), name: 'levelReach' }],
+      filters,
+    );
     if (!Array.isArray(reports) || reports.length !== BREAKDOWNS.length) {
       throw new Error('Invalid Analytics breakdown reports');
     }
     return {
       status: 'ready', days,
+      ...(unavailable && { unavailable }),
       limited: reports.some((result, index) => result.metadata?.subjectToThresholding
         || result.metadata?.dataLossFromOtherRow
         || result.rowCount > (BREAKDOWNS[index][0] === 'levelReach' ? LEVEL_REACH_LIMIT : BREAKDOWN_LIMIT)),
@@ -174,21 +237,24 @@ export function createSandBusAnalytics(options) {
     };
   };
 
-  report.firstSand = async function firstSand(days) {
+  report.firstSand = async function firstSand(days, filters = []) {
     const dateRanges = dateRange(days);
     if (!configured) return { status: 'not_configured', days };
     let result;
     try {
-      result = await query('runReport', {
+      result = await query('runReport', applyHistoryFilters({
         dateRanges,
-        dimensions: ['platform', 'appVersion', 'customEvent:sb_level'].map(name => ({ name })),
+        dimensions: ['platform', 'appVersion', LEVEL_DIMENSION].map(name => ({ name })),
         metrics: FIRST_SAND_METRICS.map(name => ({ name })),
         dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_first_transfer' } } },
         limit: String(MAX_ROWS),
-      });
+      }, filters));
     } catch (error) {
       if (error.cause?.httpStatus !== 400) throw error;
       const available = await metadata();
+      if (Array.isArray(available.dimensions) && !available.dimensions.some(({ apiName }) => apiName === LEVEL_DIMENSION)) {
+        return { status: 'level_dimension_unavailable', days };
+      }
       if (!Array.isArray(available.metrics)) throw error;
       const names = new Set(available.metrics.map(metric => metric.apiName));
       if (FIRST_SAND_METRICS.every(name => names.has(name))) throw error;

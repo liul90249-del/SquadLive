@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
-import { createSandBusAnalytics } from '../sandbus-analytics.mjs';
+import { createSandBusAnalytics, sandBusHistoryFilters } from '../sandbus-analytics.mjs';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const credentialsJson = JSON.stringify({
@@ -44,6 +44,7 @@ test('requests a read-only token and reports real event counts and average gain 
       assert.equal(requests[2].dimensionFilter.filter.stringFilter.value, 'sb_shaker_settled');
       assert.deepEqual(requests[3].metrics, [{ name: 'activeUsers' }, { name: 'newUsers' }]);
       assert.deepEqual(requests[4].dimensions, [{ name: 'eventName' }]);
+      assert.deepEqual(requests[4].metrics, [{ name: 'eventCount' }, { name: 'totalUsers' }]);
       return Response.json({ reports: [
         { rows: [{ metricValues: [{ value: '4' }, { value: '2' }] }] },
         {
@@ -65,7 +66,7 @@ test('requests a read-only token and reports real event counts and average gain 
           metricValues: [{ value: '3' }, { value: '2' }],
         }] },
         { rows: [{
-          dimensionValues: [{ value: 'sb_level_start' }], metricValues: [{ value: '9' }],
+          dimensionValues: [{ value: 'sb_level_start' }], metricValues: [{ value: '9' }, { value: '3' }],
         }] },
       ] });
     },
@@ -79,6 +80,8 @@ test('requests a read-only token and reports real event counts and average gain 
   assert.deepEqual(results[0].daily.at(-1), { date: '2026-11-23', active: 3, new: 2 });
   assert.deepEqual(results[0].daily[0], { date: '2026-11-17', active: 0, new: 0 });
   assert.equal(results[0].eventTotals.sb_level_start, 9);
+  assert.equal(results[0].eventUsers.sb_level_start, 3);
+  assert.equal(results[0].eventTotalsLimited, false);
   assert.deepEqual(results[0].rows.map(({ level }) => level), ['3', '30']);
   assert.equal(results[0].rows[0].meanShakerGain, null);
   assert.equal(results[0].rows[1].meanShakerGain, 13.5);
@@ -137,7 +140,7 @@ test('daily suppressed dates remain unknown, while aggregate events survive miss
       return Response.json({ reports: [
         {}, {}, {},
         { metadata: { timeZone: 'Asia/Shanghai', subjectToThresholding: true } },
-        { rows: [{ dimensionValues: [{ value: 'sb_level_complete' }], metricValues: [{ value: '2' }] }] },
+        { metadata: { subjectToThresholding: true }, rows: [{ dimensionValues: [{ value: 'sb_level_complete' }], metricValues: [{ value: '2' }, { value: '1' }] }] },
       ] });
     },
   });
@@ -146,8 +149,40 @@ test('daily suppressed dates remain unknown, while aggregate events survive miss
   assert.deepEqual((await report(-1)).daily, [{ date: '2026-11-22', active: null, new: null }]);
   assert.ok(result.daily.every(day => day.new === null && day.active === null));
   assert.equal(result.eventTotals.sb_level_complete, 2);
+  assert.equal(result.eventUsers.sb_level_complete, 1);
+  assert.equal(result.eventTotalsLimited, true);
   assert.deepEqual(result.rows, []);
   assert.equal(result.limited, true);
+});
+
+test('suppressed audience and level data remain unknown while unrestricted empty data stays zero', async () => {
+  let restricted = true;
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url) {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      const metadata = restricted ? { subjectToThresholding: true, dataLossFromOtherRow: true } : {};
+      return Response.json({ reports: [
+        { metadata },
+        { metadata, rows: [{
+          dimensionValues: ['Android', '1.0', 'L04', 'sb_level_start'].map(value => ({ value })),
+          metricValues: [{ value: '2' }],
+        }] },
+        {}, {}, {},
+      ] });
+    },
+  });
+  const limited = await report(7);
+  assert.deepEqual(limited.players, { active: null, new: null });
+  assert.equal(limited.levelEventsLimited, true);
+  assert.equal(limited.rows[0].events.sb_level_start, 2);
+  assert.equal(limited.rows[0].events.sb_level_complete, undefined);
+
+  restricted = false;
+  const empty = await report(7);
+  assert.deepEqual(empty.players, { active: 0, new: 0 });
+  assert.equal(empty.levelEventsLimited, false);
+  assert.equal(empty.limited, false);
 });
 
 test('breakdown returns acquisition, device, geography and unique level reach with coverage status', async () => {
@@ -246,4 +281,139 @@ test('distinguishes an unavailable first-sand metric from API errors and empty s
     else assert.deepEqual(await report.firstSand(7), { status, days: 7, rows: [], limited: false });
     assert.equal(metadataCalls, Number(readMetadata));
   }
+});
+
+test('historical totals and level counts survive a confirmed missing shaker metric', async () => {
+  let batchCalls = 0;
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson, now: () => Date.parse('2026-11-22T16:30:00Z'),
+    async fetcher(url, options) {
+      if (url.endsWith('/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      if (url.endsWith('/metadata')) {
+        return Response.json({ metrics: [], dimensions: [{ apiName: 'customEvent:sb_level' }] });
+      }
+      const { requests } = JSON.parse(options.body);
+      batchCalls += 1;
+      if (batchCalls === 1) {
+        assert.equal(requests.length, 5);
+        return Response.json({ error: 'unknown metric' }, { status: 400 });
+      }
+      assert.equal(requests.length, 4);
+      assert.ok(requests[1].dimensions.some(({ name }) => name === 'customEvent:sb_level'));
+      return Response.json({ reports: [
+        { rows: [{ metricValues: [{ value: '4' }, { value: '2' }] }] },
+        { rows: [{
+          dimensionValues: ['iOS', '1.0', 'L30', 'sb_shaker_settled'].map(value => ({ value })),
+          metricValues: [{ value: '3' }],
+        }] },
+        { metadata: { timeZone: 'Asia/Shanghai' }, rows: [{
+          dimensionValues: [{ value: '20261123' }],
+          metricValues: [{ value: '3' }, { value: '2' }],
+        }] },
+        { rows: [{ dimensionValues: [{ value: 'sb_shaker_settled' }], metricValues: [{ value: '3' }, { value: '2' }] }] },
+      ] });
+    },
+  });
+  const result = await report(7);
+  assert.equal(batchCalls, 2);
+  assert.deepEqual(result.unavailable, ['shakerGain']);
+  assert.deepEqual(result.players, { active: 4, new: 2 });
+  assert.equal(result.daily.at(-1).new, 2);
+  assert.equal(result.rows[0].events.sb_shaker_settled, 3);
+  assert.equal(result.rows[0].meanShakerGain, null);
+  assert.equal(result.eventTotals.sb_shaker_settled, 3);
+  assert.equal(result.eventUsers.sb_shaker_settled, 2);
+});
+
+test('no registered level dimension preserves aggregate reports and region/device/source breakdowns', async () => {
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url, options) {
+      if (url.endsWith('/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      if (url.endsWith('/metadata')) return Response.json({ dimensions: [], metrics: [] });
+      if (url.endsWith(':runReport')) return Response.json({}, { status: 400 });
+      const { requests } = JSON.parse(options.body);
+      if (requests.some(({ dimensions }) => dimensions?.some(({ name }) => name === 'customEvent:sb_level'))) {
+        return Response.json({ error: 'unknown dimension' }, { status: 400 });
+      }
+      assert.equal(requests.length, 3);
+      return Response.json({ reports: [{}, {}, {}] });
+    },
+  });
+  const [history, breakdown, timing] = await Promise.all([report(1), report.breakdown(1), report.firstSand(1)]);
+  assert.deepEqual(history.unavailable, ['levels', 'shakerGain']);
+  assert.deepEqual(history.players, { active: 0, new: 0 });
+  assert.deepEqual(breakdown.unavailable, ['levelReach']);
+  assert.deepEqual(breakdown.regions, []);
+  assert.equal(timing.status, 'level_dimension_unavailable');
+});
+
+test('invalid batch requests still fail if their optional definitions exist', async () => {
+  let batchCalls = 0;
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url) {
+      if (url.endsWith('/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      if (url.endsWith('/metadata')) {
+        return Response.json({
+          dimensions: [{ apiName: 'customEvent:sb_level' }],
+          metrics: ['averageCustomEvent:sb_gain_pct', 'countCustomEvent:sb_gain_pct'].map(apiName => ({ apiName })),
+        });
+      }
+      batchCalls += 1;
+      return Response.json({ error: 'invalid filter' }, { status: 400 });
+    },
+  });
+  await assert.rejects(report(7), /Analytics report unavailable/);
+  assert.equal(batchCalls, 1);
+});
+
+test('historical reports combine all selected filters and preserve event filters on retry', async () => {
+  const filters = sandBusHistoryFilters(new URLSearchParams({ platform: 'iOS', version: '1.0+87', country: 'us' }));
+  assert.deepEqual(filters.map(({ filter }) => [filter.fieldName, filter.stringFilter.value]), [
+    ['platform', 'iOS'], ['appVersion', '1.0+87'], ['countryId', 'US'],
+  ]);
+  let batches = 0;
+  let timings = 0;
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url, options) {
+      if (url.endsWith('/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      if (url.endsWith('/metadata')) {
+        return Response.json({ metrics: [], dimensions: [{ apiName: 'customEvent:sb_level' }] });
+      }
+      const body = JSON.parse(options.body);
+      for (const request of body.requests ?? [body]) {
+        const { expressions } = request.dimensionFilter.andGroup;
+        assert.deepEqual(expressions.slice(0, 3), filters);
+        assert.deepEqual(request.dateRanges, [{ startDate: 'yesterday', endDate: 'yesterday' }]);
+        if (request.dimensions?.some(({ name }) => name === 'eventName')) {
+          assert.equal(expressions.at(-1).filter.fieldName, 'eventName');
+        }
+      }
+      if (!body.requests) {
+        timings += 1;
+        assert.equal(body.dimensionFilter.andGroup.expressions.at(-1).filter.fieldName, 'eventName');
+        return Response.json({});
+      }
+      batches += 1;
+      if (body.requests.length === 5) return Response.json({}, { status: 400 });
+      return Response.json({ reports: body.requests.map(() => ({})) });
+    },
+  });
+  const history = await report(-1, filters);
+  const breakdown = await report.breakdown(-1, filters);
+  const timing = await report.firstSand(-1, filters);
+  assert.equal(batches, 3);
+  assert.equal(timings, 1);
+  assert.deepEqual(history.unavailable, ['shakerGain']);
+  assert.deepEqual(breakdown.regions, []);
+  assert.deepEqual(timing.rows, []);
+});
+
+test('historical filters reject unsupported platform and malformed version or region', () => {
+  for (const params of [{ platform: 'Web' }, { version: '1.0/87' }, { country: 'USA' }]) {
+    assert.throws(() => sandBusHistoryFilters(new URLSearchParams(params)), RangeError);
+  }
+  assert.deepEqual(sandBusHistoryFilters(new URLSearchParams()), []);
 });

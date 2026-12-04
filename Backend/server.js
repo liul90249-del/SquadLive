@@ -4,7 +4,7 @@ import { createSandBusPlayers, sandBusPlayersReport } from './sandbus-players.mj
 import { catSwipeActivity } from './catswipe-events.mjs';
 import { createCatSwipeAnalytics, CATSWIPE_REPORT_DAYS } from './catswipe-analytics.mjs';
 import {createWebFunnel,webFunnelDataset} from './web-funnel.mjs';
-import {createSandBusAnalytics,SANDBUS_REPORT_DAYS} from './sandbus-analytics.mjs';
+import {createSandBusAnalytics,SANDBUS_REPORT_DAYS,sandBusHistoryFilters} from './sandbus-analytics.mjs';
 import {createMetaSync,metaReportDataset} from './meta-marketing.mjs';
 import {createWebReturnAttribution,webReturnDataset,cleanerAssociationFile,webReturnFallbackHTML} from './web-return-attribution.mjs';
 import {createPolicyCatalogReader} from './cleaner-policy-catalog.mjs';
@@ -2570,10 +2570,17 @@ async function route(req, res) {
       if (!SANDBUS_REPORT_DAYS.includes(days)) {
         return jsonResponse(res, 400, { error: '请选择今天、昨天、最近 7、30 或 90 天' });
       }
+      let filters;
+      try {
+        filters = sandBusHistoryFilters(url.searchParams);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        return jsonResponse(res, 400, { error: error.message });
+      }
       try {
         const reports = { breakdown: sandBusAnalytics.breakdown, 'first-sand': sandBusAnalytics.firstSand };
         const report = reports[url.pathname.split('/').at(-1)] ?? sandBusAnalytics;
-        return jsonResponse(res, 200, await report(days));
+        return jsonResponse(res, 200, await report(days, filters));
       } catch {
         return jsonResponse(res, 503, { error: '暂时无法读取 Sand Bus 的 Firebase 报表，请稍后刷新。' });
       }
