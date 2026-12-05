@@ -85,6 +85,8 @@ test('requests a read-only token and reports real event counts and average gain 
   assert.deepEqual(results[0].rows.map(({ level }) => level), ['3', '30']);
   assert.equal(results[0].rows[0].meanShakerGain, null);
   assert.equal(results[0].rows[1].meanShakerGain, 13.5);
+  assert.equal(results[0].rows[0].shakerGainSamples, 0);
+  assert.equal(results[0].rows[1].shakerGainSamples, 2);
   assert.equal(results[0].rows[1].events.sb_level_timeout, 1);
 });
 
@@ -213,7 +215,7 @@ test('breakdown returns acquisition, device, geography and unique level reach wi
     },
   });
   assert.deepEqual(await report.breakdown(-1), {
-    status: 'ready', days: -1, limited: true,
+    status: 'ready', days: -1, limited: true, levelReachLimited: true,
     regions: [{ dimensions: ['United States', 'Seattle'], newUsers: 8, activeUsers: 12, sessions: 15 }],
     devices: [{ dimensions: ['iOS', '1.0', 'mobile', 'iPhone 11'], newUsers: 5, activeUsers: 7, sessions: 9 }],
     sources: [{ dimensions: ['(direct)', '(none)'], newUsers: 2, activeUsers: 4, sessions: 6 }],
@@ -221,7 +223,21 @@ test('breakdown returns acquisition, device, geography and unique level reach wi
   });
 });
 
-test('first sand timings use only valid measured mobile level samples', async () => {
+test('limits in geographic rows do not limit the complete level reach report', async () => {
+  const report = createSandBusAnalytics({
+    propertyId: '563966794', credentialsJson,
+    async fetcher(url) {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+      return Response.json({ reports: [{ rowCount: 201 }, {}, {}, { rowCount: 0 }] });
+    },
+  });
+  const result = await report.breakdown(7);
+  assert.equal(result.limited, true);
+  assert.equal(result.levelReachLimited, false);
+  assert.deepEqual(result.levelReach, []);
+});
+
+test('first sand reports distinguish timed samples from observed mobile events', async () => {
   const row = (dimensions, metrics) => ({
     dimensionValues: dimensions.map(value => ({ value })),
     metricValues: metrics.map(value => ({ value: String(value) })),
@@ -234,19 +250,22 @@ test('first sand timings use only valid measured mobile level samples', async ()
       const request = JSON.parse(options.body);
       assert.equal(request.dimensionFilter.filter.stringFilter.value, 'sb_first_transfer');
       assert.deepEqual(request.metrics.map(metric => metric.name), [
-        'averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds',
+        'eventCount', 'averageCustomEvent:sb_first_sand_seconds', 'countCustomEvent:sb_first_sand_seconds',
       ]);
       return Response.json({ rows: [
-        row(['Android','1.0','L03'], [2.5, 3]),
-        row(['iOS','1.0','L01'], [0, 0]),
-        row(['Web','1.0','L03'], [4, 7]),
-        row(['iOS','1.0','(not set)'], [1, 1]),
+        row(['Android','1.0','L03'], [6, 2.5, 3]),
+        row(['iOS','1.0','L01'], [3, 0, 0]),
+        row(['Web','1.0','L03'], [7, 4, 7]),
+        row(['iOS','1.0','(not set)'], [1, 1, 1]),
       ] });
     },
   });
   assert.deepEqual(await report.firstSand(7), {
     status: 'ready', days: 7, limited: false,
-    rows: [{ platform: 'Android', build: '1.0', level: 'L03', samples: 3, meanSeconds: 2.5 }],
+    rows: [
+      { platform: 'iOS', build: '1.0', level: 'L01', events: 3, samples: 0, meanSeconds: null },
+      { platform: 'Android', build: '1.0', level: 'L03', events: 6, samples: 3, meanSeconds: 2.5 },
+    ],
   });
 });
 
@@ -262,6 +281,7 @@ test('distinguishes an unavailable first-sand metric from API errors and empty s
   ]) {
     const { http, metadata, status, readMetadata } = testCase;
     let metadataCalls = 0;
+    let fallbackCalls = 0;
     const report = createSandBusAnalytics({
       propertyId: '563966794', credentialsJson,
       async fetcher(url, options) {
@@ -273,13 +293,31 @@ test('distinguishes an unavailable first-sand metric from API errors and empty s
           return Response.json({ metrics: metadata });
         }
         assert.match(url, /:runReport$/);
+        const request = JSON.parse(options.body);
+        if (request.metrics.length === 1) {
+          fallbackCalls++;
+          assert.equal(status, 'metric_unavailable');
+          assert.deepEqual(request.metrics, [{ name: 'eventCount' }]);
+          assert.ok(request.dimensionFilter.andGroup.expressions.some(
+            ({ filter }) => filter.fieldName === 'countryId' && filter.stringFilter.value === 'US'));
+          return Response.json({ metadata: { subjectToThresholding: true }, rows: [{
+            dimensionValues: ['iOS','1.0','L01'].map(value => ({ value })),
+            metricValues: [{ value: '5' }],
+          }] });
+        }
         return Response.json(http === 200 ? {} : { error: 'simulated' }, { status: http });
       },
     });
     if (status === 'error') await assert.rejects(report.firstSand(7), /Analytics report unavailable/);
-    else if (status === 'metric_unavailable') assert.deepEqual(await report.firstSand(7), { status, days: 7 });
+    else if (status === 'metric_unavailable') assert.deepEqual(
+      await report.firstSand(7, sandBusHistoryFilters(new URLSearchParams({ country: 'US' }))),
+      { status, days: 7, limited: true, rows: [
+        { platform: 'iOS', build: '1.0', level: 'L01', events: 5, samples: null, meanSeconds: null },
+      ] },
+    );
     else assert.deepEqual(await report.firstSand(7), { status, days: 7, rows: [], limited: false });
     assert.equal(metadataCalls, Number(readMetadata));
+    assert.equal(fallbackCalls, Number(status === 'metric_unavailable'));
   }
 });
 
