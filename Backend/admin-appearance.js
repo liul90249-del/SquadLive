@@ -96,7 +96,10 @@
     document.title = `${productName} · 管理后台`;
     const isSandBus = picker.value === 'sandbus';
     nav.hidden = picker.value === 'squadlive' || (isSandBus && !sandBusPanels.length);
-    const navigation = picker.value === 'catswipe'
+    const navigation = picker.value === 'bbqsort'
+      ? [['bbqOverviewPanel', '玩家与关卡', '◫'], ['bbqUsersPanel', '用户列表', '◎'],
+         ['bbqNetworkPanel', 'IP 分析', '◇']]
+      : picker.value === 'catswipe'
       ? [['catswipeCards', '核心数据', '◫'], ['catswipeEventsPanel', '事件统计', '↗'],
          ['catswipeUsersPanel', '用户列表', '◎'], ['catswipeRegionsPanel', '地区与设备', '◇'],
          ['catswipeIPPanel', 'IP 分析', '◈']]
@@ -106,10 +109,17 @@
     nav.innerHTML = navigation.map(([id, label, icon]) =>
       `<a href="#${id}"><span aria-hidden="true">${icon}</span>${label}</a>`).join('');
     if (isSandBus) { showSandBusView(location.hash); return; }
-    nav.querySelectorAll('a').forEach((link, index) => {
-      if (index === 0) link.setAttribute('aria-current', 'location');
+    const oldBBQHash = picker.value === 'bbqsort' && location.hash === '#productUsersPanel';
+    if (oldBBQHash) history.replaceState(null, '', '#bbqUsersPanel');
+    const links = [...nav.querySelectorAll('a')];
+    const active = links.find(link => link.hash === location.hash) || links[0];
+    links.forEach(link => {
+      if (link === active) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     });
+    if (picker.value === 'bbqsort' && location.hash) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView({block:'start'});
+    }
   };
   nav.addEventListener('click', event => {
     const link = event.target.closest('a');
@@ -122,10 +132,15 @@
       showSandBusView(link.hash, true);
       return;
     }
-    if (picker.value === 'catswipe') {
+    if (picker.value === 'catswipe' || picker.value === 'bbqsort') {
       event.preventDefault();
       const target = document.getElementById(link.hash.slice(1));
-      if (target) target.scrollIntoView({block:'start', behavior:'auto'});
+      if (target) {
+        target.scrollIntoView({block:'start', behavior:'auto'});
+        if (picker.value === 'bbqsort') {
+          (target.matches('h2, h3') ? target : target.querySelector('h2'))?.focus({preventScroll:true});
+        }
+      }
       const url = new URL(location.href);
       url.hash = link.hash;
       history.replaceState(null, '', url);
