@@ -614,8 +614,8 @@
         </div>
       </section>
       <section class="section" id="section-bbqsort">
-        <div class="panel">
-          <div class="panel-head"><h2>玩家与关卡</h2><label for="bbqDays">统计范围
+        <div class="panel" id="bbqOverviewPanel">
+          <div class="panel-head"><h2 tabindex="-1">玩家与关卡</h2><label for="bbqDays">统计范围
             <select id="bbqDays"><option value="1">今天</option><option value="-1">昨天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select>
           </label></div>
           <p class="sub">仅统计同意 Google Analytics 的玩家。新增玩家按首次打开记录，事件按次数统计。</p>
@@ -624,8 +624,8 @@
           <h3>每日新增与活跃</h3><div class="table-scroll" id="bbqDaily"></div>
           <h3>每关事件</h3><div class="table-scroll" id="bbqLevels"></div>
         </div>
-        <div class="panel">
-          <div class="panel-head"><h2>用户列表与 IP 分析</h2></div>
+        <div class="panel" id="bbqUsersPanel">
+          <div class="panel-head"><h2 tabindex="-1">用户列表与 IP 分析</h2></div>
           <p class="sub">仅展示过去 30 天同意分析的匿名安装。IP 仅保留脱敏网段和估算地区。</p>
           <form id="bbqUserSearchForm"><label for="bbqUserSearch">搜索匿名安装、版本、地区或网段</label>
             <input id="bbqUserSearch" type="search" maxlength="120"><button type="submit">搜索</button>
@@ -633,7 +633,7 @@
           <p class="sub" id="bbqUserStatus" role="status"></p>
           <div class="table-scroll" id="bbqUsers"></div>
           <div id="bbqUserDetail"></div>
-          <h3>国家与地区</h3><div class="table-scroll" id="bbqRegions"></div>
+          <h3 id="bbqNetworkPanel" tabindex="-1">国家与地区</h3><div class="table-scroll" id="bbqRegions"></div>
         </div>
       </section>
       <section class="section" id="section-sandbus">
@@ -1017,7 +1017,7 @@
       if (!response.ok) {
         let message = response.statusText || `请求失败（HTTP ${response.status}），请稍后重试`;
         try { message = (await response.json()).error || message; } catch {}
-        throw new Error(message);
+        throw Object.assign(new Error(message), { status: response.status });
       }
       return response.json();
     }
@@ -1930,6 +1930,7 @@
       const where = network => [network?.country, network?.region].filter(Boolean).join(' / ') || '待解析';
       status.textContent = '正在读取用户记录…';
       detail.replaceChildren();
+      if (!id) { users.replaceChildren(); regions.replaceChildren(); }
       try {
         const result = await api('/v1/admin/products/bbqsort/players?' + new URLSearchParams({ search, id }));
         if (state.product !== 'bbqsort' || version !== bbqPlayerLoadVersion) return;
@@ -1937,7 +1938,9 @@
         users.innerHTML = table(['匿名安装', '首次记录', '最近活动', '版本', '系统', '估算地区', 'IP 网段', '事件数'], result.users.map(player =>
           `<tr><td><button type="button" data-bbq-user="${escapeHTML(player.id)}">${escapeHTML(player.id)}</button></td>` +
           [time(player.createdAt), time(player.lastSeen), player.version, player.osVersion, where(player.network), player.network?.prefix, player.eventCount]
-            .map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('') + '</tr>'), '当前没有匹配的安装。');
+            .map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('') + '</tr>'), result.total
+          ? '没有匹配的安装。清空搜索后可查看全部记录。'
+          : '过去 30 天尚未收到已开启分析的设备记录。');
         regions.innerHTML = table(['估算地区', '匿名安装数'], result.regions.map(row), '当前暂无地区记录。');
         if (!result.detail) return;
         const player = result.detail;
@@ -1948,7 +1951,11 @@
               event.source_slot === -1 ? '烤炉' : event.source_slot >= 0 ? event.source_slot + 1 : null,
               event.target_slot >= 0 ? event.target_slot + 1 : null, event.score, event.cleared, event.seconds_left])), '暂无行为事件。');
       } catch (error) {
-        if (state.product === 'bbqsort' && version === bbqPlayerLoadVersion) status.textContent = error.message;
+        if (state.product === 'bbqsort' && version === bbqPlayerLoadVersion) {
+          status.textContent = error.status === 401 || error.status === 403
+            ? '后台访问凭据无效或已失效。请在页面顶部填写正确凭据并保存。'
+            : '无法读取用户记录，请刷新重试。';
+        }
       }
     }
 
