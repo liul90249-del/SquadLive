@@ -54,9 +54,9 @@ function count(value) {
   return number;
 }
 
-function reportIsLimited(report) {
+function reportIsLimited(report, rowLimit = MAX_ROWS) {
   return Boolean(report.metadata?.subjectToThresholding
-    || report.metadata?.dataLossFromOtherRow || report.rowCount > MAX_ROWS);
+    || report.metadata?.dataLossFromOtherRow || report.rowCount > rowLimit);
 }
 
 function normalizeReports(reports, days, now) {
@@ -101,16 +101,19 @@ function normalizeReports(reports, days, now) {
     const [platform, build, level, event] = entry.dimensionValues.map(item => item.value);
     if (!EVENTS.includes(event) || !['iOS', 'Android'].includes(platform)) continue;
     const key = JSON.stringify([platform, build, level]);
-    if (!rows.has(key)) rows.set(key, { platform, build, level, events: {}, meanShakerGain: null });
+    if (!rows.has(key)) rows.set(key, { platform, build, level, events: {}, meanShakerGain: null, shakerGainSamples: 0 });
     rows.get(key).events[event] = count(entry.metricValues[0]?.value);
   }
   for (const entry of shaker.rows ?? []) {
     const key = JSON.stringify(entry.dimensionValues.map(item => item.value));
     const row = rows.get(key);
-    if (!row || count(entry.metricValues[1]?.value) === 0) continue;
+    if (!row) continue;
+    const samples = count(entry.metricValues[1]?.value);
+    if (!samples) continue;
     const gain = Number(entry.metricValues[0]?.value);
     if (!Number.isFinite(gain) || gain < 0 || gain > 100) throw new Error('Invalid Shaker gain');
     row.meanShakerGain = gain;
+    row.shakerGainSamples = samples;
   }
   return {
     players,
@@ -123,7 +126,7 @@ function normalizeReports(reports, days, now) {
       a.level.localeCompare(b.level, undefined, { numeric: true })
       || a.platform.localeCompare(b.platform)
       || a.build.localeCompare(b.build, undefined, { numeric: true })),
-    limited: reports.some(reportIsLimited),
+    limited: reports.some(result => reportIsLimited(result)),
     timeZone,
   };
 }
@@ -222,12 +225,14 @@ export function createSandBusAnalytics(options) {
     if (!Array.isArray(reports) || reports.length !== BREAKDOWNS.length) {
       throw new Error('Invalid Analytics breakdown reports');
     }
+    const levelReachIndex = BREAKDOWNS.findIndex(([key]) => key === 'levelReach');
+    const limits = reports.map((result, index) =>
+      reportIsLimited(result, index === levelReachIndex ? LEVEL_REACH_LIMIT : BREAKDOWN_LIMIT));
     return {
       status: 'ready', days,
       ...(unavailable && { unavailable }),
-      limited: reports.some((result, index) => result.metadata?.subjectToThresholding
-        || result.metadata?.dataLossFromOtherRow
-        || result.rowCount > (BREAKDOWNS[index][0] === 'levelReach' ? LEVEL_REACH_LIMIT : BREAKDOWN_LIMIT)),
+      limited: limits.some(Boolean),
+      levelReachLimited: limits[levelReachIndex],
       ...Object.fromEntries(BREAKDOWNS.map(([key, , metrics], index) => [
         key, (reports[index].rows ?? []).map(row => ({
           dimensions: row.dimensionValues.map(item => item.value),
@@ -240,15 +245,17 @@ export function createSandBusAnalytics(options) {
   report.firstSand = async function firstSand(days, filters = []) {
     const dateRanges = dateRange(days);
     if (!configured) return { status: 'not_configured', days };
+    const request = applyHistoryFilters({
+      dateRanges,
+      dimensions: ['platform', 'appVersion', LEVEL_DIMENSION].map(name => ({ name })),
+      metrics: ['eventCount', ...FIRST_SAND_METRICS].map(name => ({ name })),
+      dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_first_transfer' } } },
+      limit: String(MAX_ROWS),
+    }, filters);
     let result;
+    let status = 'ready';
     try {
-      result = await query('runReport', applyHistoryFilters({
-        dateRanges,
-        dimensions: ['platform', 'appVersion', LEVEL_DIMENSION].map(name => ({ name })),
-        metrics: FIRST_SAND_METRICS.map(name => ({ name })),
-        dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: 'sb_first_transfer' } } },
-        limit: String(MAX_ROWS),
-      }, filters));
+      result = await query('runReport', request);
     } catch (error) {
       if (error.cause?.httpStatus !== 400) throw error;
       const available = await metadata();
@@ -258,21 +265,24 @@ export function createSandBusAnalytics(options) {
       if (!Array.isArray(available.metrics)) throw error;
       const names = new Set(available.metrics.map(metric => metric.apiName));
       if (FIRST_SAND_METRICS.every(name => names.has(name))) throw error;
-      return { status: 'metric_unavailable', days };
+      status = 'metric_unavailable';
+      result = await query('runReport', { ...request, metrics: [{ name: 'eventCount' }] });
     }
     const rows = [];
     for (const entry of result.rows ?? []) {
       const [platform, build, level] = entry.dimensionValues.map(item => item.value);
       if (!['iOS', 'Android'].includes(platform) || !/^L(?:0[1-9]|[12]\d|30)$/.test(level)) continue;
-      const samples = count(entry.metricValues[1]?.value);
-      if (!samples) continue;
-      const meanSeconds = Number(entry.metricValues[0]?.value);
-      if (!Number.isFinite(meanSeconds) || meanSeconds < 0) throw new Error('Invalid first sand duration');
-      rows.push({ platform, build, level, samples, meanSeconds });
+      const events = count(entry.metricValues[0]?.value);
+      if (!events) continue;
+      const samples = status === 'ready' ? count(entry.metricValues[2]?.value) : null;
+      const meanSeconds = samples ? Number(entry.metricValues[1]?.value) : null;
+      if ((samples !== null && samples > events) || (samples && (!Number.isFinite(meanSeconds) || meanSeconds < 0))) {
+        throw new Error('Invalid first sand duration');
+      }
+      rows.push({ platform, build, level, events, samples, meanSeconds });
     }
     rows.sort((a, b) => a.level.localeCompare(b.level) || a.platform.localeCompare(b.platform) || a.build.localeCompare(b.build, undefined, { numeric: true }));
-    return { status: 'ready', days, rows, limited: Boolean(result.metadata?.subjectToThresholding
-      || result.metadata?.dataLossFromOtherRow || result.rowCount > MAX_ROWS) };
+    return { status, days, rows, limited: reportIsLimited(result) };
   };
 
   report.realtime = async function realtime() {

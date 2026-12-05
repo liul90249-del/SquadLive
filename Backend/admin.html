@@ -1701,10 +1701,13 @@
         if (!perLevel.has(key)) perLevel.set(key, {});
         perLevel.get(key)[event] = row.totalUsers;
       }
-      const reachEmpty = report?.unavailable?.includes('levelReach') ? 'Firebase 尚未提供关卡维度。' : empty;
+      const reachLimited = report?.levelReachLimited ?? report?.limited;
+      const reachEmpty = report?.unavailable?.includes('levelReach') ? 'Firebase 尚未提供关卡维度。'
+        : report?.status !== 'ready' ? empty
+          : reachLimited ? '所选日期的关卡人数受 Firebase 报表限制。' : '所选日期暂无关卡人数记录。';
       display('sandbusLevelReach', ['关卡', ...steps.map(event => sandBusEventLabels[event])],
         [...perLevel].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-          .map(([level, counts]) => [level, ...steps.map(event => counts[event] ?? (report.limited ? '—' : 0))]), reachEmpty);
+          .map(([level, counts]) => [level, ...steps.map(event => counts[event] ?? (reachLimited ? '—' : 0))]), reachEmpty);
     }
 
     let sandBusLoadVersion = 0;
@@ -1743,19 +1746,22 @@
       timingTable.replaceChildren();
       const timing = api(`/v1/admin/products/sandbus/analytics/first-sand?${filters}`).then(result => {
         if (state.product !== 'sandbus' || version !== sandBusLoadVersion) return;
-        if (result.status !== 'ready') {
-          timingStatus.textContent = result.status === 'metric_unavailable'
-            ? 'Firebase 尚未提供首次接沙耗时指标。请核对指标注册及同步状态。'
-            : result.status === 'level_dimension_unavailable'
-              ? 'Firebase 尚未提供关卡维度，暂时无法按关卡显示耗时。'
-              : 'Firebase 报表读取尚待配置。';
+        const metricUnavailable = result.status === 'metric_unavailable';
+        if (result.status !== 'ready' && !metricUnavailable) {
+          timingStatus.textContent = result.status === 'level_dimension_unavailable'
+            ? 'Firebase 尚未提供关卡维度，暂时无法按关卡显示耗时。'
+            : 'Firebase 报表读取尚待配置。';
           return;
         }
-        timingStatus.textContent = result.limited ? '部分明细受 Firebase 报表限制。' : '';
-        timingTable.innerHTML = table(['关卡', '平台', '版本', '平均耗时', '样本数'], (result.rows ?? []).map(row => {
-          const cells = [row.level, row.platform, row.build, `${row.meanSeconds.toFixed(1)} 秒`, row.samples];
+        timingStatus.textContent = [
+          metricUnavailable && '已读取首次接沙次数，耗时指标尚不可用。',
+          result.limited && '部分明细受 Firebase 报表限制。',
+        ].filter(Boolean).join(' ');
+        timingTable.innerHTML = table(['关卡', '平台', '版本', '平均耗时', '耗时样本', '首次接沙次数'], (result.rows ?? []).map(row => {
+          const mean = typeof row.meanSeconds === 'number' ? `${row.meanSeconds.toFixed(1)} 秒` : '—';
+          const cells = [row.level, row.platform, row.build, mean, row.samples ?? '—', row.events ?? '—'];
           return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
-        }), '所选时段暂无可用样本。');
+        }), result.limited ? '所选时段的首次接沙样本受 Firebase 报表限制。' : '所选时段暂无首次接沙事件。');
       }, error => {
         if (state.product === 'sandbus' && version === sandBusLoadVersion) timingStatus.textContent = `首接沙耗时暂不可读 · ${error.message}`;
       });
@@ -1810,8 +1816,9 @@
         const missingLevelEventCount = report.levelEventsLimited ? '—' : 0;
         levels.innerHTML = table(
           ['关卡', '平台', '版本', ...Object.entries(sandBusEventLabels).filter(([key]) => key !== 'app_open').map(([, label]) => label), '平均装载提升'],
-          report.rows.map(({ level, platform, build, events, meanShakerGain }) => {
-            const gain = meanShakerGain === null ? '—' : `${meanShakerGain.toFixed(1)} 个百分点`;
+          report.rows.map(({ level, platform, build, events, meanShakerGain, shakerGainSamples }) => {
+            const sampleLabel = shakerGainSamples > 0 ? `（${shakerGainSamples} 个样本）` : '';
+            const gain = meanShakerGain === null ? '—' : `${meanShakerGain.toFixed(1)} 个百分点${sampleLabel}`;
             const levelLabel = level && level !== '(not set)' ? level : '未记录关卡';
             const cells = [levelLabel, platform, build, ...Object.keys(sandBusEventLabels).filter(key => key !== 'app_open').map(key => events[key] ?? missingLevelEventCount), gain];
             return `<tr>${cells.map(cell => `<td>${escapeHTML(cell)}</td>`).join('')}</tr>`;
