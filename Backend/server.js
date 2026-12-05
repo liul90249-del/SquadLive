@@ -3,6 +3,8 @@ import { recordForeground, userActivityReport } from "./user-activity.mjs";
 import { createSandBusPlayers, sandBusPlayersReport } from './sandbus-players.mjs';
 import { catSwipeActivity } from './catswipe-events.mjs';
 import { createCatSwipeAnalytics, CATSWIPE_REPORT_DAYS } from './catswipe-analytics.mjs';
+import { createBBQSortAnalytics, BBQ_REPORT_DAYS } from './bbqsort-analytics.mjs';
+import { createBBQSortPlayers, reportBBQSortPlayers } from './bbqsort-players.mjs';
 import {createWebFunnel,webFunnelDataset} from './web-funnel.mjs';
 import {createSandBusAnalytics,SANDBUS_REPORT_DAYS,sandBusHistoryFilters} from './sandbus-analytics.mjs';
 import {createMetaSync,metaReportDataset} from './meta-marketing.mjs';
@@ -46,6 +48,10 @@ const sandBusAnalytics = createSandBusAnalytics({
 const catSwipeAnalytics = createCatSwipeAnalytics({
   propertyId: process.env.CATSWIPE_GA_PROPERTY_ID,
   credentialsJson: process.env.CATSWIPE_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS,
+});
+const bbqSortAnalytics = createBBQSortAnalytics({
+  propertyId: process.env.BBQSORT_GA_PROPERTY_ID,
+  credentialsJson: process.env.BBQSORT_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS,
 });
 let sharedProductReferrals;
 let paywallWriteQueue=Promise.resolve();
@@ -296,9 +302,8 @@ function jsonResponse(res, status, body) {
   res.end(data);
 }
 
-async function readJSON(req) {
+async function readJSON(req, maximumBytes = 8 * 1024 * 1024) {
   const chunks = [];
-  const maximumBytes = 8 * 1024 * 1024;
   const declaredLength = Number(req.headers["content-length"] || 0);
   if (Number.isFinite(declaredLength) && declaredLength > maximumBytes) {
     const error = new Error("Request body is too large");
@@ -1526,6 +1531,10 @@ async function callDeepSeek(body) {
 const webReturnAttribution=createWebReturnAttribution({getStore,saveStore});
 const cleanerWebFunnel=createWebFunnel({getStore,saveStore});
 const sandBusPlayers = createSandBusPlayers({getStore,saveStore,onSession:recordUserNetwork});
+const bbqSortPlayers = createBBQSortPlayers({ getStore, saveStore, lookup: async address => {
+  if (!ipGeolocationEnabled || isPrivateIPAddress(address)) return null;
+  return lookupIPAddress(address);
+} });
 const webReturnLimits=new Map();
 function allowWebReturnRequest(req, namespace = ''){
  const now=Date.now(),key=namespace+':'+(clientIPAddress(req)||'unknown');
@@ -1624,6 +1633,10 @@ async function route(req, res) {
   if (req.method === 'POST' && url.pathname === '/v1/sandbus/events') {
     if (!allowWebReturnRequest(req,'sandbus')) return jsonResponse(res,429,{error:'Please try again later'});
     return jsonResponse(res,200,await sandBusPlayers.collect(await readJSON(req),req));
+  }
+  if (req.method === 'POST' && url.pathname === '/v1/bbqsort/events') {
+    if (!allowWebReturnRequest(req, 'bbqsort')) return jsonResponse(res, 429, { error: 'Please try again later' });
+    return jsonResponse(res, 200, await bbqSortPlayers.collect(await readJSON(req, 24 * 1024), clientIPAddress(req)));
   }
   if(req.method==='POST'&&url.pathname==='/v1/partners/catswipe/events'){
     if(!allowWebReturnRequest(req,'catswipe'))return jsonResponse(res,429,{error:'Please try again later'});
@@ -2538,6 +2551,22 @@ async function route(req, res) {
 
   if (url.pathname.startsWith("/v1/admin/")) {
     if (!requireAdmin(req, res)) return;
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/products/bbqsort/players') {
+      return jsonResponse(res, 200, reportBBQSortPlayers(store, {
+        id: url.searchParams.get('id') || '', search: url.searchParams.get('search') || '',
+      }));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/products/bbqsort/analytics') {
+      const days = Number(url.searchParams.get('days') || 7);
+      if (!BBQ_REPORT_DAYS.includes(days)) return jsonResponse(res, 400, { error: '请选择今天、昨天、最近 7、30 或 90 天' });
+      try {
+        return jsonResponse(res, 200, await bbqSortAnalytics(days));
+      } catch {
+        return jsonResponse(res, 503, { error: '暂时无法读取 BBQ Sort Rush 的 Firebase 报表，请稍后刷新。' });
+      }
+    }
 
     if (req.method === 'GET' && url.pathname === '/v1/admin/products/sandbus/players') {
       return jsonResponse(res,200,sandBusPlayersReport(store,{

@@ -484,6 +484,7 @@
         <option value="sparkle">Sparkle Color</option>
         <option value="catswipe">CatSwipe</option>
         <option value="sandbus">Sand Bus</option>
+        <option value="bbqsort">BBQ Sort Rush</option>
       </select>
       <div class="nav" id="squadNav">
         <button class="active" data-section="overview"><i>📊</i>数据概览</button>
@@ -610,6 +611,29 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+      <section class="section" id="section-bbqsort">
+        <div class="panel">
+          <div class="panel-head"><h2>玩家与关卡</h2><label for="bbqDays">统计范围
+            <select id="bbqDays"><option value="1">今天</option><option value="-1">昨天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select>
+          </label></div>
+          <p class="sub">仅统计同意 Google Analytics 的玩家。新增玩家按首次打开记录，事件按次数统计。</p>
+          <p class="sub" id="bbqStatus" role="status"></p>
+          <div class="table-scroll" id="bbqTotals"></div>
+          <h3>每日新增与活跃</h3><div class="table-scroll" id="bbqDaily"></div>
+          <h3>每关事件</h3><div class="table-scroll" id="bbqLevels"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>用户列表与 IP 分析</h2></div>
+          <p class="sub">仅展示过去 30 天同意分析的匿名安装。IP 仅保留脱敏网段和估算地区。</p>
+          <form id="bbqUserSearchForm"><label for="bbqUserSearch">搜索匿名安装、版本、地区或网段</label>
+            <input id="bbqUserSearch" type="search" maxlength="120"><button type="submit">搜索</button>
+          </form>
+          <p class="sub" id="bbqUserStatus" role="status"></p>
+          <div class="table-scroll" id="bbqUsers"></div>
+          <div id="bbqUserDetail"></div>
+          <h3>国家与地区</h3><div class="table-scroll" id="bbqRegions"></div>
         </div>
       </section>
       <section class="section" id="section-sandbus">
@@ -781,7 +805,7 @@
       document.getElementById("squadNav").style.display = state.product === "squadlive" ? "" : "none";
       if (state.product === "squadlive") switchSection("overview");
       else {
-        const usesFirebase = ['sandbus', 'catswipe'].includes(state.product);
+        const usesFirebase = ['sandbus', 'catswipe', 'bbqsort'].includes(state.product);
         const sectionId = usesFirebase ? `section-${state.product}` : 'section-product';
         document.querySelectorAll(".section").forEach(section => section.classList.toggle("active", section.id === sectionId));
         document.getElementById("pageTitle").textContent = productPicker.selectedOptions[0].textContent;
@@ -801,6 +825,12 @@
     };
     document.getElementById("refresh").onclick = () => loadAll();
     document.getElementById('catswipeDays').onchange = () => loadCatSwipe();
+    document.getElementById('bbqDays').onchange = () => loadBBQSort();
+    document.getElementById('bbqUserSearchForm').onsubmit = event => { event.preventDefault(); loadBBQPlayers(); };
+    document.getElementById('bbqUsers').onclick = event => {
+      const row = event.target.closest('[data-bbq-user]');
+      if (row) loadBBQPlayers(row.dataset.bbqUser);
+    };
     document.getElementById('sandbusDays').onchange = () => Promise.all([loadSandBus(), loadSandBusUsers()]);
     document.getElementById('sandbusHistoryFilters').onsubmit = event => {
       event.preventDefault();
@@ -1850,7 +1880,80 @@
       }
     }
 
+    let bbqLoadVersion = 0;
+    const bbqEventLabels = {
+      app_open: '打开游戏或开启分析', bbq_level_start: '开局', bbq_first_pickup: '首次入盘',
+      bbq_food_pickup: '从炉上拿取', bbq_tray_transfer: '盘间转移', bbq_move_rejected: '放置被拒绝',
+      bbq_tray_clear: '整盘消除', bbq_level_complete: '通关', bbq_level_timeout: '超时', bbq_level_exit: '离开或重开',
+    };
+    async function loadBBQSort() {
+      const version = ++bbqLoadVersion;
+      const status = document.getElementById('bbqStatus');
+      const totals = document.getElementById('bbqTotals');
+      const daily = document.getElementById('bbqDaily');
+      const levels = document.getElementById('bbqLevels');
+      const { app_open: _appOpen, ...events } = bbqEventLabels;
+      status.textContent = '正在读取 Firebase Analytics…';
+      for (const element of [totals, daily, levels]) element.replaceChildren();
+      try {
+        const days = Number(document.getElementById('bbqDays').value);
+        const result = await api(`/v1/admin/products/bbqsort/analytics?days=${days}`);
+        if (state.product !== 'bbqsort' || version !== bbqLoadVersion) return;
+        if (result.status === 'not_configured') {
+          status.textContent = '等待连接 BBQ Sort Rush 的 Google Analytics 媒体资源。';
+          return;
+        }
+        status.textContent = [result.timeZone, result.limited && '部分数据受 Analytics 报表限制', 'Firebase 查询成功'].filter(Boolean).join(' · ');
+        const metric = value => escapeHTML(value ?? (result.limited ? '受限' : 0));
+        totals.innerHTML = table(['指标', '数量'], [
+          ['新增玩家', result.audience.new], ['活跃玩家', result.audience.active],
+          ...Object.entries(events).map(([key, name]) => [name, result.eventTotals[key]]),
+        ].map(([name, value]) => `<tr><td>${escapeHTML(name)}</td><td>${metric(value)}</td></tr>`));
+        daily.innerHTML = table(['日期', '新增', '活跃'], result.daily.map(row => `<tr><td>${escapeHTML(row.date)}</td><td>${metric(row.new)}</td><td>${metric(row.active)}</td></tr>`), '所选时段暂无数据。');
+        levels.innerHTML = table(['关卡', ...Object.values(events)], result.levels.map(([level, counts]) =>
+          `<tr><td>${escapeHTML(level)}</td>${Object.keys(events).map(key => `<td>${metric(counts[key])}</td>`).join('')}</tr>`),
+          result.levelStatus === 'unavailable' ? '关卡维度暂不可查询。' : '所选时段暂无关卡数据。');
+      } catch (error) {
+        if (state.product === 'bbqsort' && version === bbqLoadVersion) status.textContent = error.message;
+      }
+    }
+
+    let bbqPlayerLoadVersion = 0;
+    async function loadBBQPlayers(id = '') {
+      const version = ++bbqPlayerLoadVersion;
+      const status = document.getElementById('bbqUserStatus');
+      const users = document.getElementById('bbqUsers');
+      const detail = document.getElementById('bbqUserDetail');
+      const regions = document.getElementById('bbqRegions');
+      const search = document.getElementById('bbqUserSearch').value.trim();
+      const row = values => `<tr>${values.map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('')}</tr>`;
+      const where = network => [network?.country, network?.region].filter(Boolean).join(' / ') || '待解析';
+      status.textContent = '正在读取用户记录…';
+      detail.replaceChildren();
+      try {
+        const result = await api('/v1/admin/products/bbqsort/players?' + new URLSearchParams({ search, id }));
+        if (state.product !== 'bbqsort' || version !== bbqPlayerLoadVersion) return;
+        status.textContent = `过去 30 天 ${result.total} 个安装，当前匹配 ${result.matched} 个，显示 ${result.users.length} 个。`;
+        users.innerHTML = table(['匿名安装', '首次记录', '最近活动', '版本', '系统', '估算地区', 'IP 网段', '事件数'], result.users.map(player =>
+          `<tr><td><button type="button" data-bbq-user="${escapeHTML(player.id)}">${escapeHTML(player.id)}</button></td>` +
+          [time(player.createdAt), time(player.lastSeen), player.version, player.osVersion, where(player.network), player.network?.prefix, player.eventCount]
+            .map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('') + '</tr>'), '当前没有匹配的安装。');
+        regions.innerHTML = table(['估算地区', '匿名安装数'], result.regions.map(row), '当前暂无地区记录。');
+        if (!result.detail) return;
+        const player = result.detail;
+        detail.innerHTML = `<h3>安装 ${escapeHTML(player.id)}</h3><h4>网络历史</h4>` +
+          table(['日期', 'IP 网段', '国家及地区'], player.networks.map(network => row([time(network.at), network.prefix, where(network)])), '暂无网络记录。') +
+          '<h4>行为时间线</h4>' + table(['时间', '事件', '关卡', '结果', '食物', '取自', '放入', '得分', '已清除', '剩余秒数'], player.events.map(event =>
+            row([time(event.at), bbqEventLabels[event.event] || event.event, event.level || null, event.detail || null, event.food,
+              event.source_slot === -1 ? '烤炉' : event.source_slot >= 0 ? event.source_slot + 1 : null,
+              event.target_slot >= 0 ? event.target_slot + 1 : null, event.score, event.cleared, event.seconds_left])), '暂无行为事件。');
+      } catch (error) {
+        if (state.product === 'bbqsort' && version === bbqPlayerLoadVersion) status.textContent = error.message;
+      }
+    }
+
     async function loadAll() {
+      if (state.product === 'bbqsort') return Promise.all([loadBBQSort(), loadBBQPlayers()]);
       if (state.product === 'catswipe') return loadCatSwipe();
       if (state.product === 'sandbus') return Promise.all([loadSandBusRealtime(), loadSandBus(), loadSandBusUsers()]);
       if (state.product !== "squadlive") return loadProduct();
@@ -1869,7 +1972,7 @@
     if (state.product !== "squadlive") productPicker.onchange();
     else loadAll();
     setInterval(() => {
-      if (!['sandbus', 'catswipe'].includes(state.product)) loadAll();
+      if (!['sandbus', 'catswipe', 'bbqsort'].includes(state.product)) loadAll();
     }, 30000);
   </script>
 </body>
