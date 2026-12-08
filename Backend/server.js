@@ -4,7 +4,7 @@ import { createSandBusPlayers, sandBusPlayersReport } from './sandbus-players.mj
 import { catSwipeActivity } from './catswipe-events.mjs';
 import { createCatSwipeAnalytics, CATSWIPE_REPORT_DAYS } from './catswipe-analytics.mjs';
 import { createBBQSortAnalytics, BBQ_REPORT_DAYS } from './bbqsort-analytics.mjs';
-import { createBBQSortPlayers, reportBBQSortPlayers } from './bbqsort-players.mjs';
+import { createBBQSortPlayers, reportBBQSortPlayers, reportBBQSortReceipts } from './bbqsort-players.mjs';
 import {createWebFunnel,webFunnelDataset} from './web-funnel.mjs';
 import {createSandBusAnalytics,SANDBUS_REPORT_DAYS,sandBusHistoryFilters} from './sandbus-analytics.mjs';
 import {createMetaSync,metaReportDataset} from './meta-marketing.mjs';
@@ -2555,6 +2555,15 @@ async function route(req, res) {
     if (req.method === 'GET' && url.pathname === '/v1/admin/products/bbqsort/players') {
       return jsonResponse(res, 200, reportBBQSortPlayers(store, {
         id: url.searchParams.get('id') || '', search: url.searchParams.get('search') || '',
+        includeTest: url.searchParams.get('includeTest') === '1',
+      }));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/products/bbqsort/receipts') {
+      const days = Number(url.searchParams.get('days') || 7);
+      if (!BBQ_REPORT_DAYS.includes(days)) return jsonResponse(res, 400, { error: '无效的日期范围' });
+      return jsonResponse(res, 200, reportBBQSortReceipts(store, {
+        days, includeTest: url.searchParams.get('includeTest') === '1',
       }));
     }
 

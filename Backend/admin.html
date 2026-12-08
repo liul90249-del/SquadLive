@@ -619,6 +619,11 @@
             <select id="bbqDays"><option value="1">今天</option><option value="-1">昨天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select>
           </label></div>
           <p class="sub">仅统计同意 Google Analytics 的玩家。新增玩家按首次打开记录，事件按次数统计。</p>
+          <h3>已入库游戏事件</h3>
+          <label><input id="bbqIncludeTest" type="checkbox"> 包含测试安装</label>
+          <p class="sub" id="bbqReceiptStatus" role="status"></p>
+          <div class="table-scroll" id="bbqReceipts"></div>
+          <h3>Firebase 新增、活跃与关卡报表</h3>
           <p class="sub" id="bbqStatus" role="status"></p>
           <div class="table-scroll" id="bbqTotals"></div>
           <h3>每日新增与活跃</h3><div class="table-scroll" id="bbqDaily"></div>
@@ -826,6 +831,7 @@
     document.getElementById("refresh").onclick = () => loadAll();
     document.getElementById('catswipeDays').onchange = () => loadCatSwipe();
     document.getElementById('bbqDays').onchange = () => loadBBQSort();
+    document.getElementById('bbqIncludeTest').onchange = () => Promise.all([loadBBQSort(), loadBBQPlayers()]);
     document.getElementById('bbqUserSearchForm').onsubmit = event => { event.preventDefault(); loadBBQPlayers(); };
     document.getElementById('bbqUsers').onclick = event => {
       const row = event.target.closest('[data-bbq-user]');
@@ -1893,6 +1899,7 @@
       const daily = document.getElementById('bbqDaily');
       const levels = document.getElementById('bbqLevels');
       const { app_open: _appOpen, ...events } = bbqEventLabels;
+      void loadBBQReceipts(version);
       status.textContent = '正在读取 Firebase Analytics…';
       for (const element of [totals, daily, levels]) element.replaceChildren();
       try {
@@ -1903,7 +1910,7 @@
           status.textContent = '等待连接 BBQ Sort Rush 的 Google Analytics 媒体资源。';
           return;
         }
-        status.textContent = [result.timeZone, result.limited && '部分数据受 Analytics 报表限制', 'Firebase 查询成功'].filter(Boolean).join(' · ');
+        status.textContent = [result.timeZone, result.limited && '部分数据受 Analytics 报表限制', result.daily.length ? 'Firebase 查询成功' : 'Firebase 所选时段暂未返回数据'].filter(Boolean).join(' · ');
         const metric = value => escapeHTML(value ?? (result.limited ? '受限' : 0));
         totals.innerHTML = table(['指标', '数量'], [
           ['新增玩家', result.audience.new], ['活跃玩家', result.audience.active],
@@ -1915,6 +1922,32 @@
           result.levelStatus === 'unavailable' ? '关卡维度暂不可查询。' : '所选时段暂无关卡数据。');
       } catch (error) {
         if (state.product === 'bbqsort' && version === bbqLoadVersion) status.textContent = error.message;
+      }
+    }
+
+    async function loadBBQReceipts(version) {
+      const status = document.getElementById('bbqReceiptStatus');
+      const target = document.getElementById('bbqReceipts');
+      const days = document.getElementById('bbqDays').value;
+      const includeTest = Number(document.getElementById('bbqIncludeTest').checked);
+      const labels = ['开局', '清盘', '通关'];
+      const keys = ['bbq_level_start', 'bbq_tray_clear', 'bbq_level_complete'];
+      const row = (name, counts) => `<tr><td>${escapeHTML(name)}</td>${keys.map(key =>
+        `<td>${escapeHTML(counts[key] ?? 0)}</td>`).join('')}</tr>`;
+      status.textContent = '正在读取自有服务入库记录…';
+      target.replaceChildren();
+      try {
+        const result = await api('/v1/admin/products/bbqsort/receipts?' + new URLSearchParams({ days, includeTest }));
+        if (state.product !== 'bbqsort' || version !== bbqLoadVersion) return;
+        status.textContent = result.installations
+          ? `自有服务 · 北京时间 · ${result.installations} 个安装 · 最近入库 ${time(result.lastReceivedAt)} · 最长保留 30 天`
+          : '所选时段自有服务暂无入库记录 · 北京时间 · 最长保留 30 天';
+        target.innerHTML = table(['关卡', ...labels], [row('合计', result.totals),
+          ...result.levels.map(([level, counts]) => row(level, counts))]);
+      } catch {
+        if (state.product === 'bbqsort' && version === bbqLoadVersion) {
+          status.textContent = '自有服务入库记录查询失败。Firebase 状态请看下方。';
+        }
       }
     }
 
@@ -1932,11 +1965,11 @@
       detail.replaceChildren();
       if (!id) { users.replaceChildren(); regions.replaceChildren(); }
       try {
-        const result = await api('/v1/admin/products/bbqsort/players?' + new URLSearchParams({ search, id }));
+        const result = await api('/v1/admin/products/bbqsort/players?' + new URLSearchParams({ search, id, includeTest: Number(document.getElementById('bbqIncludeTest').checked) }));
         if (state.product !== 'bbqsort' || version !== bbqPlayerLoadVersion) return;
         status.textContent = `过去 30 天 ${result.total} 个安装，当前匹配 ${result.matched} 个，显示 ${result.users.length} 个。`;
         users.innerHTML = table(['匿名安装', '首次记录', '最近活动', '版本', '系统', '估算地区', 'IP 网段', '事件数'], result.users.map(player =>
-          `<tr><td><button type="button" data-bbq-user="${escapeHTML(player.id)}">${escapeHTML(player.id)}</button></td>` +
+          `<tr><td><button type="button" data-bbq-user="${escapeHTML(player.id)}">${escapeHTML(player.id)}${player.test ? ' · 测试' : ''}</button></td>` +
           [time(player.createdAt), time(player.lastSeen), player.version, player.osVersion, where(player.network), player.network?.prefix, player.eventCount]
             .map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('') + '</tr>'), result.total
           ? '没有匹配的安装。清空搜索后可查看全部记录。'
