@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import { bbqPlayerProgress, recordBBQPlayMetrics, reportBBQPlayMetrics } from './bbqsort-play-metrics.mjs';
 
 export const BBQ_PLAYER_EVENTS = ['app_open', 'bbq_level_start', 'bbq_first_pickup', 'bbq_food_pickup',
-  'bbq_tray_transfer', 'bbq_move_rejected', 'bbq_tray_clear', 'bbq_level_complete', 'bbq_level_timeout', 'bbq_level_exit'];
+  'bbq_tray_transfer', 'bbq_move_rejected', 'bbq_tray_clear', 'bbq_level_complete', 'bbq_level_timeout', 'bbq_level_exit', 'bbq_level_progress', 'bbq_level_revive'];
 const DAY = 86400000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const receiptEvents = ['bbq_level_start', 'bbq_tray_clear', 'bbq_level_complete'];
@@ -37,6 +38,11 @@ function validate(body, now) {
       const value = event.stats?.[key];
       if (Number.isInteger(value) && value >= min && value <= max) result[key] = value;
     }
+    if (event.level > 0 && /^[a-f0-9]{32}$/.test(event.stats?.attempt_id || '')
+        && Number.isInteger(event.stats?.active_ms) && event.stats.active_ms >= 0 && event.stats.active_ms <= 600000) {
+      result.attempt_id = event.stats.attempt_id;
+      result.active_ms = event.stats.active_ms;
+    }
     if (['beef', 'chicken', 'corn', 'pepper', 'shrimp'].includes(event.stats?.food)) result.food = event.stats.food;
     return result;
   });
@@ -58,12 +64,19 @@ export function createBBQSortPlayers({ getStore, saveStore, lookup = async () =>
         const previous = state[hash];
         const account = previous && previous.lastSeen >= timestamp - retention ? structuredClone(previous)
           : { id: randomUUID(), createdAt: timestamp, lastSeen: timestamp, events: [], networks: [] };
-        const known = new Set(account.events.map(event => event.id));
+        const recentIds = Object.fromEntries(Object.entries(account.recentEventIds || {})
+          .filter(([, at]) => at >= timestamp - 8 * DAY));
+        const known = new Set([...account.events.map(event => event.id), ...Object.keys(recentIds)]);
+        const fresh = [];
         for (const event of incoming) {
           if (known.has(event.id)) continue;
-          account.events.push({ ...event, receivedAt: timestamp });
+          fresh.push({ ...event, receivedAt: timestamp });
+          recentIds[event.id] = timestamp;
           known.add(event.id);
         }
+        recordBBQPlayMetrics(account, fresh, timestamp);
+        account.recentEventIds = recentIds;
+        account.events.push(...fresh);
         account.events = account.events.filter(event => event.at >= timestamp - retention)
           .sort((left, right) => left.at - right.at).slice(-maxEvents);
         account.lastSeen = Math.max(timestamp, account.lastSeen);
@@ -110,10 +123,15 @@ export function reportBBQSortPlayers(root, { id = '', search = '', includeTest =
   const detail = id ? players.find(player => player.id === id) : null;
   if (id && !detail) throw fail('Player not found', 404);
   return { total: players.length, matched: matching.length,
-    users: matching.slice(0, 250).map(({ events, networks, ...player }) => ({ ...player, network: networks[0] ?? null,
-      eventCount: events.filter(event => event.at >= now - retention).length })),
+    users: matching.slice(0, 250).map(player => ({
+      id: player.id, createdAt: player.createdAt, lastSeen: player.lastSeen, version: player.version,
+      osVersion: player.osVersion, test: player.test, network: player.networks[0] ?? null,
+      eventCount: player.events.filter(event => event.at >= now - retention).length,
+      progress: bbqPlayerProgress(player, now),
+    })),
     regions: [...counts].sort((a, b) => b[1] - a[1]),
-    detail: detail && { ...detail, events: detail.events.filter(event => event.at >= now - retention).slice().reverse() },
+    detail: detail && { id: detail.id, networks: detail.networks, progress: bbqPlayerProgress(detail, now),
+      events: detail.events.filter(event => event.at >= now - retention).slice().reverse() },
   };
 }
 
@@ -127,8 +145,9 @@ export function reportBBQSortReceipts(root, { days, includeTest = false, now = D
   const levels = new Map();
   let installations = 0;
   let lastReceivedAt = null;
-  for (const player of Object.values(root.bbqSortPlayers || {})) {
-    if (player.lastSeen < now - retention || (!includeTest && player.test === true)) continue;
+  const players = Object.values(root.bbqSortPlayers || {}).filter(player =>
+    player.lastSeen >= now - retention && (includeTest || player.test !== true));
+  for (const player of players) {
     const events = player.events.filter(event => event.at >= start && event.at < end);
     if (!events.length) continue;
     installations += 1;
@@ -141,5 +160,5 @@ export function reportBBQSortReceipts(root, { days, includeTest = false, now = D
       levels.get(event.level)[event.event] += 1;
     }
   }
-  return { installations, totals, levels: [...levels].sort(([a], [b]) => a - b), lastReceivedAt, retentionDays: 30 };
+  return { installations, totals, levels: [...levels].sort(([a], [b]) => a - b), lastReceivedAt, retentionDays: 30, play: reportBBQPlayMetrics(players, { days, now }) };
 }

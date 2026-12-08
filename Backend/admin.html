@@ -623,6 +623,11 @@
           <label><input id="bbqIncludeTest" type="checkbox"> 包含测试安装</label>
           <p class="sub" id="bbqReceiptStatus" role="status"></p>
           <div class="table-scroll" id="bbqReceipts"></div>
+          <h3>玩家、关卡与实际游玩时长</h3>
+          <p class="sub">一台同意分析的安装计为一个玩家。首次游玩从首次观测到关卡行为算起。时长从新版开始记录，扣除开场、暂停、广告及后台时间。旧版历史时长显示为 —。</p>
+          <div class="table-scroll" id="bbqPlaySummary"></div>
+          <div class="table-scroll" id="bbqPlayFunnel"></div>
+          <h3>每日玩家与时长</h3><div class="table-scroll" id="bbqPlayDaily"></div>
           <h3>Firebase 新增、活跃与关卡报表</h3>
           <p class="sub" id="bbqStatus" role="status"></p>
           <div class="table-scroll" id="bbqTotals"></div>
@@ -1925,6 +1930,39 @@
       }
     }
 
+    function bbqTime(ms, count) {
+      if (!count) return '—';
+      const seconds = Math.round(ms / 1000);
+      if (seconds < 60) return `${seconds} 秒`;
+      if (seconds < 3600) return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+      return `${Math.floor(seconds / 3600)} 小时 ${Math.floor(seconds % 3600 / 60)} 分`;
+    }
+
+    function renderBBQPlay(play) {
+      const summary = document.getElementById('bbqPlaySummary');
+      const funnel = document.getElementById('bbqPlayFunnel');
+      const daily = document.getElementById('bbqPlayDaily');
+      for (const item of [summary, funnel, daily]) item.replaceChildren();
+      if (!play) return;
+      const row = values => `<tr>${values.map(value => `<td>${escapeHTML(value)}</td>`).join('')}</tr>`;
+      summary.innerHTML = table(['指标', '数值'], [
+        ['首次游玩的玩家', play.firstTimePlayers], ['玩过任一关的玩家', play.activePlayers],
+        ['有时长记录的玩家', play.timedPlayers], ['有时长记录的局', play.timedAttempts],
+        ['实际游玩总时长', bbqTime(play.activeMs, play.timedAttempts)],
+        ['人均游玩时长（有时长记录）', bbqTime(play.activeMs / (play.timedPlayers || 1), play.timedPlayers)],
+        ['局均游玩时长（有时长记录）', bbqTime(play.activeMs / (play.timedAttempts || 1), play.timedAttempts)],
+      ].map(row));
+      funnel.innerHTML = table(['关卡', '到达玩家', '通关玩家', '玩家通关率', '开局次数', '通关次数',
+        '超时次数', '退出或重开', '复活次数', '有时长的局', '局均游玩', '实际总时长'], play.funnel.map(level => row([
+        level.level, level.reached, level.completed, level.reached ? `${(100 * level.completed / level.reached).toFixed(1)}%` : '—',
+        level.starts, level.wins, level.timeouts, level.exits, level.revives, level.timedAttempts,
+        bbqTime(level.activeMs / (level.timedAttempts || 1), level.timedAttempts), bbqTime(level.activeMs, level.timedAttempts),
+      ])));
+      daily.innerHTML = table(['日期', '首次游玩', '活跃玩家', '开局', '通关', '实际总时长'],
+        play.daily.map(day => row([day.date, day.firstTimePlayers, day.activePlayers, day.starts, day.wins,
+          bbqTime(day.activeMs, day.activeMs > 0)])), '所选时段暂无游玩记录。');
+    }
+
     async function loadBBQReceipts(version) {
       const status = document.getElementById('bbqReceiptStatus');
       const target = document.getElementById('bbqReceipts');
@@ -1936,12 +1974,14 @@
         `<td>${escapeHTML(counts[key] ?? 0)}</td>`).join('')}</tr>`;
       status.textContent = '正在读取自有服务入库记录…';
       target.replaceChildren();
+      renderBBQPlay(null);
       try {
         const result = await api('/v1/admin/products/bbqsort/receipts?' + new URLSearchParams({ days, includeTest }));
         if (state.product !== 'bbqsort' || version !== bbqLoadVersion) return;
         status.textContent = result.installations
           ? `自有服务 · 北京时间 · ${result.installations} 个安装 · 最近入库 ${time(result.lastReceivedAt)} · 最长保留 30 天`
           : '所选时段自有服务暂无入库记录 · 北京时间 · 最长保留 30 天';
+        renderBBQPlay(result.play);
         target.innerHTML = table(['关卡', ...labels], [row('合计', result.totals),
           ...result.levels.map(([level, counts]) => row(level, counts))]);
       } catch {
@@ -1968,21 +2008,29 @@
         const result = await api('/v1/admin/products/bbqsort/players?' + new URLSearchParams({ search, id, includeTest: Number(document.getElementById('bbqIncludeTest').checked) }));
         if (state.product !== 'bbqsort' || version !== bbqPlayerLoadVersion) return;
         status.textContent = `过去 30 天 ${result.total} 个安装，当前匹配 ${result.matched} 个，显示 ${result.users.length} 个。`;
-        users.innerHTML = table(['匿名安装', '首次记录', '最近活动', '版本', '系统', '估算地区', 'IP 网段', '事件数'], result.users.map(player =>
+        users.innerHTML = table(['匿名安装', '首次记录', '最近活动', '版本', '系统', '最高到达', '最高通关', '近 30 天游玩时长', '估算地区', 'IP 网段', '事件数'], result.users.map(player =>
           `<tr><td><button type="button" data-bbq-user="${escapeHTML(player.id)}">${escapeHTML(player.id)}${player.test ? ' · 测试' : ''}</button></td>` +
-          [time(player.createdAt), time(player.lastSeen), player.version, player.osVersion, where(player.network), player.network?.prefix, player.eventCount]
+          [time(player.createdAt), time(player.lastSeen), player.version, player.osVersion, player.progress?.highestPlayed || '—',
+            player.progress?.highestCompleted || '—', bbqTime(player.progress?.activeMs, player.progress?.timedAttempts),
+            where(player.network), player.network?.prefix, player.eventCount]
             .map(value => `<td>${escapeHTML(value ?? '—')}</td>`).join('') + '</tr>'), result.total
           ? '没有匹配的安装。清空搜索后可查看全部记录。'
           : '过去 30 天尚未收到已开启分析的设备记录。');
         regions.innerHTML = table(['估算地区', '匿名安装数'], result.regions.map(row), '当前暂无地区记录。');
         if (!result.detail) return;
         const player = result.detail;
-        detail.innerHTML = `<h3>安装 ${escapeHTML(player.id)}</h3><h4>网络历史</h4>` +
+        const progress = player.progress;
+        detail.innerHTML = `<h3>安装 ${escapeHTML(player.id)}</h3>` +
+          (progress ? table(['首次游玩', '最高到达', '最高通关', '近 30 天有时长的局', '近 30 天游玩总时长'],
+            [row([progress.firstPlayedAt ? time(progress.firstPlayedAt) : '—', progress.highestPlayed || '—',
+              progress.highestCompleted || '—', progress.timedAttempts, bbqTime(progress.activeMs, progress.timedAttempts)])]) : '') +
+          '<h4>网络历史</h4>' +
           table(['日期', 'IP 网段', '国家及地区'], player.networks.map(network => row([time(network.at), network.prefix, where(network)])), '暂无网络记录。') +
-          '<h4>行为时间线</h4>' + table(['时间', '事件', '关卡', '结果', '食物', '取自', '放入', '得分', '已清除', '剩余秒数'], player.events.map(event =>
-            row([time(event.at), bbqEventLabels[event.event] || event.event, event.level || null, event.detail || null, event.food,
+          '<h4>行为时间线</h4>' + table(['时间', '事件', '关卡', '结果', '食物', '取自', '放入', '得分', '已清除', '剩余秒数', '本局累计游玩'], player.events.map(event =>
+            row([time(event.at), bbqEventLabels[event.event] || ({ bbq_level_progress: '时长记录', bbq_level_revive: '复活' })[event.event] || event.event, event.level || null, event.detail || null, event.food,
               event.source_slot === -1 ? '烤炉' : event.source_slot >= 0 ? event.source_slot + 1 : null,
-              event.target_slot >= 0 ? event.target_slot + 1 : null, event.score, event.cleared, event.seconds_left])), '暂无行为事件。');
+              event.target_slot >= 0 ? event.target_slot + 1 : null, event.score, event.cleared, event.seconds_left,
+              bbqTime(event.active_ms, event.active_ms !== undefined)])), '暂无行为事件。');
       } catch (error) {
         if (state.product === 'bbqsort' && version === bbqPlayerLoadVersion) {
           status.textContent = error.status === 401 || error.status === 403
