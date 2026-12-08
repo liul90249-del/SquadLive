@@ -60,3 +60,61 @@ test('durable live receipt totals use Beijing dates and exclude test installatio
   const testing = list.users.find(player => player.test);
   assert.equal(reportBBQSortPlayers(reloaded, { now, id: testing.id, includeTest: true }).detail.events.length, 3);
 });
+
+test('level reach is deduplicated by player and duration counts cumulative gameplay once per attempt', async () => {
+  const now = Date.UTC(2026, 11, 8, 16, 5);
+  const midnight = Date.UTC(2026, 11, 8, 16);
+  const store = {};
+  let durable;
+  const tracker = createBBQSortPlayers({ getStore: async () => store,
+    saveStore: async root => { durable = JSON.stringify(root); }, now: () => now });
+  const event = (id, at, event, level, attempt, active) => ({
+    id: id.toString(16).padStart(32, '0'), event, at, level,
+    ...(attempt ? { stats: { attempt_id: attempt.repeat(32), active_ms: active } } : {}),
+  });
+  const body = { version: '1.1 (27)', os_version: '26.4', consent: true, credential: 'f'.repeat(64), events: [
+    event(1, midnight - 60000, 'bbq_level_start', 1, 'a', 0),
+    event(2, midnight - 1000, 'bbq_level_progress', 1, 'a', 30000),
+    event(3, midnight + 3000, 'bbq_level_complete', 1, 'a', 38000),
+    event(4, midnight + 8000, 'bbq_level_start', 2, 'b', 0),
+    event(5, midnight + 15000, 'bbq_level_exit', 2, 'b', 7000),
+    event(6, midnight + 17000, 'bbq_level_start', 2, 'c', 0),
+    event(7, midnight + 29000, 'bbq_level_timeout', 2, 'c', 10000),
+    event(8, midnight + 31000, 'bbq_level_revive', 2, 'c', 10000),
+    event(9, midnight + 39000, 'bbq_level_complete', 2, 'c', 18000),
+    event(10, midnight + 25000, 'bbq_level_progress', 2, 'c', 8000),
+  ] };
+  await tracker.collect(body, '');
+  await tracker.collect(body, '');
+  await tracker.collect({ ...body, credential: 'e'.repeat(64), events: [
+    event(11, midnight + 5000, 'bbq_level_start', 1),
+  ] }, '');
+  const restored = JSON.parse(durable);
+  const report = reportBBQSortReceipts(restored, { days: 1, now }).play;
+  assert.equal(report.firstTimePlayers, 1);
+  assert.equal(report.activePlayers, 2);
+  assert.equal(report.timedPlayers, 1);
+  assert.equal(report.activeMs, 33000);
+  assert.equal(report.timedAttempts, 3);
+  assert.deepEqual(report.funnel[1], { level: 2, reached: 1, completed: 1, starts: 2, wins: 1,
+    timeouts: 1, exits: 1, revives: 1, activeMs: 25000, timedAttempts: 2 });
+  const person = reportBBQSortPlayers(restored, { now }).users.find(p => p.progress.highestPlayed === 2);
+  assert.equal(person.progress.highestCompleted, 2);
+  assert.equal(person.progress.activeMs, 63000);
+  assert.equal(reportBBQSortReceipts(restored, { days: -1, now }).play.activeMs, 30000);
+});
+
+test('the funnel retains starts outside the displayed raw event history without counting retries twice', async () => {
+  const now = Date.UTC(2026, 11, 8, 16, 5);
+  const store = {};
+  const tracker = createBBQSortPlayers({ getStore: async () => store, saveStore: async () => {}, now: () => now });
+  const body = { version: '1.1 (27)', os_version: '26.4', consent: true, credential: 'e'.repeat(64) };
+  const events = Array.from({ length: 501 }, (_, i) => ({
+    id: (i + 1).toString(16).padStart(32, '0'), event: i === 0 ? 'bbq_level_start' : 'bbq_food_pickup',
+    level: 1, at: now - 60000 + i,
+  }));
+  for (let i = 0; i < events.length; i += 35) await tracker.collect({ ...body, events: events.slice(i, i + 35) }, '');
+  assert.equal(reportBBQSortPlayers(store, { now }).users[0].eventCount, 500);
+  await tracker.collect({ ...body, events: [events[0]] }, '');
+  assert.equal(reportBBQSortReceipts(store, { days: 1, now }).play.funnel[0].starts, 1);
+});
