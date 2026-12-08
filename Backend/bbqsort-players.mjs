@@ -4,6 +4,8 @@ import { isIP } from 'node:net';
 export const BBQ_PLAYER_EVENTS = ['app_open', 'bbq_level_start', 'bbq_first_pickup', 'bbq_food_pickup',
   'bbq_tray_transfer', 'bbq_move_rejected', 'bbq_tray_clear', 'bbq_level_complete', 'bbq_level_timeout', 'bbq_level_exit'];
 const DAY = 86400000;
+const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
+const receiptEvents = ['bbq_level_start', 'bbq_tray_clear', 'bbq_level_complete'];
 const retention = 30 * DAY;
 const details = ['restart', 'home', 'matched', 'mismatch', 'full', 'blocked', 'other', 'refilling'];
 const maxEvents = 500;
@@ -59,7 +61,7 @@ export function createBBQSortPlayers({ getStore, saveStore, lookup = async () =>
         const known = new Set(account.events.map(event => event.id));
         for (const event of incoming) {
           if (known.has(event.id)) continue;
-          account.events.push(event);
+          account.events.push({ ...event, receivedAt: timestamp });
           known.add(event.id);
         }
         account.events = account.events.filter(event => event.at >= timestamp - retention)
@@ -67,6 +69,7 @@ export function createBBQSortPlayers({ getStore, saveStore, lookup = async () =>
         account.lastSeen = Math.max(timestamp, account.lastSeen);
         account.version = body.version;
         account.osVersion = body.os_version;
+        account.test = account.test === true || body.test === true;
         if (prefix) {
           const cached = account.networks.find(item => item.prefix === prefix);
           const network = { prefix, at: timestamp, country: String(geo?.country || cached?.country || '').slice(0, 90),
@@ -91,9 +94,10 @@ export function createBBQSortPlayers({ getStore, saveStore, lookup = async () =>
   };
 }
 
-export function reportBBQSortPlayers(root, { id = '', search = '', now = Date.now() } = {}) {
+export function reportBBQSortPlayers(root, { id = '', search = '', includeTest = false, now = Date.now() } = {}) {
   const query = search.toLowerCase().slice(0, 120);
-  const players = Object.values(root.bbqSortPlayers || {}).filter(player => player.lastSeen >= now - retention);
+  const players = Object.values(root.bbqSortPlayers || {}).filter(player =>
+    player.lastSeen >= now - retention && (includeTest || player.test !== true));
   const matching = players.filter(player => [player.id, player.version, player.osVersion,
     ...player.networks.flatMap(net => [net.prefix, net.country, net.region])]
     .some(value => String(value).toLowerCase().includes(query))).sort((a, b) => b.lastSeen - a.lastSeen);
@@ -111,4 +115,31 @@ export function reportBBQSortPlayers(root, { id = '', search = '', now = Date.no
     regions: [...counts].sort((a, b) => b[1] - a[1]),
     detail: detail && { ...detail, events: detail.events.filter(event => event.at >= now - retention).slice().reverse() },
   };
+}
+
+
+// This view is independent of Firebase availability and reports persisted event receipts.
+export function reportBBQSortReceipts(root, { days, includeTest = false, now = Date.now() }) {
+  const today = Math.floor((now + BEIJING_OFFSET) / DAY) * DAY - BEIJING_OFFSET;
+  const end = days === -1 ? today : today + DAY;
+  const start = Math.max(now - retention, days === -1 ? today - DAY : end - days * DAY);
+  const totals = Object.fromEntries(receiptEvents.map(event => [event, 0]));
+  const levels = new Map();
+  let installations = 0;
+  let lastReceivedAt = null;
+  for (const player of Object.values(root.bbqSortPlayers || {})) {
+    if (player.lastSeen < now - retention || (!includeTest && player.test === true)) continue;
+    const events = player.events.filter(event => event.at >= start && event.at < end);
+    if (!events.length) continue;
+    installations += 1;
+
+    for (const event of events) {
+      lastReceivedAt = Math.max(lastReceivedAt ?? 0, event.receivedAt ?? event.at);
+      if (!receiptEvents.includes(event.event)) continue;
+      totals[event.event] += 1;
+      if (!levels.has(event.level)) levels.set(event.level, Object.fromEntries(receiptEvents.map(key => [key, 0])));
+      levels.get(event.level)[event.event] += 1;
+    }
+  }
+  return { installations, totals, levels: [...levels].sort(([a], [b]) => a - b), lastReceivedAt, retentionDays: 30 };
 }
