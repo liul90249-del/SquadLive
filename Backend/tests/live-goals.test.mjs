@@ -68,3 +68,17 @@ test("review metrics pair evaluations with requests, ignoring retries and unmeas
   assert.deepEqual([r.earlier,r.additionalUsers,r.pending,r.busy,r.left,r.inactive],[2,1,1,1,1,1]);
   assert.equal(report("store").checks,0);
 });
+
+test("post-save rating requests count once and retain the original recap breakdown",()=>{
+  const time="2026-12-13T01:00:00Z", liveEvents={},liveSessions={};
+  for(const [id,reasons] of Object.entries({a:["eligible","requested_save","requested_save"],b:["one_reply"],c:["eligible","requested"]})){
+    liveSessions[id]={id,userId:id,startedAt:time,endedAt:time,interactionVersion:1};
+    for (const [i,reason] of reasons.entries()){
+      const event=interactionEvent("interaction_review",{goal:"host",reason});
+      assert.ok(event);
+      liveEvents[id+i]={type:"interaction_review",sessionId:id,createdAt:time,...event};
+    }
+  }
+  const r=liveInteractionReport({liveSessions,liveEvents},{now:new Date("2026-12-13T04:00:00Z")}).reviews;
+  assert.deepEqual([r.checks,r.one_reply,r.eligible,r.requested,r.requestedUsers,r.recapRequests,r.requested_save],[3,1,2,2,2,1,1]);
+});

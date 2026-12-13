@@ -109,8 +109,8 @@ export function goalReport(rows, store, today, start, now) {
   return {groups,unattributed};
 }
 
-const reviewDecisions = ["cooldown","short","no_reply","issue","no_recording","sessions","replies","eligible"];
-const reviewResults = ["requested","left","busy","inactive"];
+const reviewDecisions = ["cooldown","short","no_reply","one_reply","issue","no_recording","sessions","replies","eligible"];
+const reviewResults = ["requested","requested_save","left","busy","inactive"];
 export function reviewEvent(body) {
   const goal = validGoal(body.goal);
   return goal && [...reviewDecisions,...reviewResults,"earlier_candidate"].includes(body.reason)
@@ -134,13 +134,14 @@ export function reviewReport(rows) {
     const count = (key, value)=>list.filter(r=>r[key]===value).length;
     const users = subset=>new Set(subset.map(r=>r.user)).size;
     const checks=list.filter(r=>r.result);
-    const requested=list.filter(r=>r.result==="requested");
+    const requested=list.filter(r=>r.result==="requested" || r.result==="requested_save");
     const missed=list.filter(r=>r.candidate);
     const existing=new Set(checks.map(r=>r.user));
     return {checks:list.length,users:users(list),eligibleUsers:existing.size,requestedUsers:users(requested),
       earlier:missed.length,additionalUsers:users(missed.filter(r=>!existing.has(r.user))),
       ...Object.fromEntries(reviewDecisions.map(d=>[d,count("decision",d)])),
-      ...Object.fromEntries([...reviewResults,"pending"].map(d=>[d,count("result",d)]))};
+      ...Object.fromEntries([...reviewResults,"pending"].map(d=>[d,count("result",d)])),
+      recapRequests:count("result","requested"),requested:requested.length};
   };
   return {ended:ended.length,...summarize(measured),
     groups:goals.map(goal=>({goal,...summarize(measured.filter(r=>r.goal===goal))})).filter(g=>g.checks)};
