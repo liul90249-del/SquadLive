@@ -2092,7 +2092,7 @@
     }
 
     const interactionLabels = {
-      interaction_review:"评分请求",cooldown:"90 天冷却中",short:"本场不足 45 秒",no_reply:"未收到有效直接回复",
+      interaction_review:"评分请求",one_reply:"仅 1 条有效直接回复",requested_save:"保存后调用系统评分",cooldown:"90 天冷却中",short:"本场不足 45 秒",no_reply:"未收到有效直接回复",
       issue:"本场有异常",no_recording:"无可用主录像",sessions:"累计合格场次不足 2 场",replies:"累计直接回复不足 5 条",
       eligible:"符合评分条件",earlier_candidate:"提前方案新增候选",requested:"已调用系统评分",left:"提前离开",busy:"正在操作",inactive:"不在前台",pending:"缺后续回执",
       listen:"陪伴",practice:"练习",host:"主播",explore:"探索",unknown:"未记录",goal:"切换目的",
@@ -2150,13 +2150,13 @@
           <div class="empty">已结束 ${rv.ended} 场，收到评估 ${rv.checks} 场。历史版本或缺报场次不计为未达标。按开播日筛选，目的按结束时统计。</div>
           ${rv.checks ? `
           <div class="review-counts"><span>已评估用户<b>${rv.users}</b></span><span>符合条件用户<b>${rv.eligibleUsers}</b></span><span>已请求用户<b>${rv.requestedUsers}</b></span><span>请求覆盖率 · 按人<b>${(100*rv.requestedUsers/rv.users).toFixed(1)}%</b></span></div>
-          ${table(["结束目的","评估人数","符合人数","请求人数","评估场次","符合条件","已请求 / 符合","提前方案新增候选场次"],
-            [rv,...rv.groups].map(g=>cells([g===rv?"合计 · 去重":label(g),g.users,g.eligibleUsers,g.requestedUsers,g.checks,interactionRate(g.eligible,g.checks),interactionRate(g.requested,g.eligible),g.earlier])))}
-          ${table(["未达到条件 · 首个原因","场次","符合后未发出请求","场次"],["cooldown","short","no_reply","issue","no_recording","sessions","replies"].map((key,i)=>{
+          ${table(["结束目的","评估人数","符合人数","请求人数","评估场次","符合条件","已请求 / 符合","结束页 / 保存后"],
+            [rv,...rv.groups].map(g=>cells([g===rv?"合计 · 去重":label(g),g.users,g.eligibleUsers,g.requestedUsers,g.checks,interactionRate(g.eligible,g.checks),interactionRate(g.requested,g.eligible),g.recapRequests+" / "+g.requested_save])))}
+          ${table(["未达到条件 · 首个原因","场次","符合后未发出请求","场次"],["cooldown","short","no_reply","one_reply","issue","no_recording","sessions","replies"].map((key,i)=>{
             const reason=["left","busy","inactive","pending"][i];
             return cells([interactionLabels[key],rv[key],reason?interactionLabels[reason]:"",reason?rv[reason]:""]);
           }))}
-          <div class="empty">提前方案仅测算 · 保留冷却及异常限制，本场满 45 秒且有 2 条有效直接回复，不要求录像和累计场次。筛选期内预计新增 ${rv.additionalUsers} 位候选用户，已剔除按原条件达标的用户。未改变实际触发规则。</div>` : '<div class="empty">暂无评分评估数据，需支持该统计的客户端上报。</div>'}
+          <div class="empty">从 1.10（2026121302）起，本场满 45 秒且至少 2 条有效直接回复即可进入评估，无需录像。保留异常限制与 90 天冷却。结束页和保存后共用一次机会。旧版累计场次、录像和累计回复限制仅用于历史记录。</div>` : '<div class="empty">暂无评分评估数据，需支持该统计的客户端上报。</div>'}
           <div class="empty">仅统计直播结束页调用系统评分接口的请求，不代表实际弹出、点击、星级或提交。排查正式流量时请按环境及构建筛选。</div></section>`;
         interactionReportNode.innerHTML = `
           ${rv ? '<button id="jumpReview" type="button">查看评分请求统计 ↓</button>' : ''}
