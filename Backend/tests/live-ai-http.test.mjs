@@ -35,6 +35,9 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     if (text === 'First question after opening') {
       if (last[1]?.image_url?.url !== 'data:image/jpeg;base64,/9j/2Q==') throw Error('Missing authenticated JPEG');
     } else if (typeof last !== 'string') throw Error('Unexpected image on text-only request');
+    if (text === 'Switch to listening') {
+      if (!body.messages[0].content.includes('The host wants company') || body.messages[0].content.includes('Creator Q&A')) throw Error('Stale cached goal');
+    }
     if (text === '你看我戴着眼镜吗') {
       if (!body.messages[0].content.includes('Required response language code: zh-Hans')) throw Error('Ignored Chinese transcript');
       if (!body.messages[0].content.includes('eyewear observation: glasses likely')) throw Error('Missing eyewear observation');
@@ -45,6 +48,9 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
       if (!body.messages[0].content.includes('"likely objects or scene: mug 42%"')) throw Error('Missing current camera observation');
       if (!body.messages[0].content.includes('Simulated gifts are off.')) throw Error('Missing room gift preference');
       if (!body.messages[0].content.includes('If the host corrects the observation, follow their correction')) throw Error('Missing guidance for camera corrections');
+      if (!body.messages[0].content.includes('never describe them as real money or real viewers')) throw Error('Missing simulated gift clarification');
+      if (!body.messages[0].content.includes('Prioritize the object or action being demonstrated')) throw Error('Missing guidance for demonstrations');
+      if (!body.messages[0].content.includes('Do not suggest you can play music')) throw Error('Missing app capability boundary');
     } else {
       if (!body.messages[0].content.includes('No reliable on-device summary is available')) throw Error('Invented a visual observation');
     }
@@ -125,6 +131,7 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
             { sender: 'Emma', giftName: 'Rose Bouquet', chineseName: '玫瑰花束', liveSecond: 17 },
             { sender: '', giftName: 'Unrecorded Gift', liveSecond: -1 }
           ] }
+        : n === 1 ? { roundId: randomUUID(), liveSessionId, text:'Switch to listening', streamerContext: { goal: 'listen' } }
         : { roundId: randomUUID() });
       assert.equal(included.status, 200);
       assert.equal(included.data.remainingRounds, 4 - n);

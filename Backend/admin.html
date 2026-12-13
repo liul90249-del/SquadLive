@@ -344,6 +344,13 @@
     .pill.active { background: rgba(83,209,132,.16); color: var(--green); }
     .positive { color: var(--green); font-weight: 800; }
     .negative { color: var(--red); font-weight: 800; }
+    #reviewFunnel {scroll-margin-top: 72px; margin: 18px 0; padding: 18px; border: 1px solid var(--line); border-radius: 18px; overflow-x: auto}
+    #reviewFunnel h3 {margin:0}
+    #reviewFunnel .empty {padding:12px 0;line-height:1.6}
+    #reviewFunnel table {min-width: 790px}
+    #reviewFunnel .review-counts {display:flex;flex-wrap:wrap;gap:12px;margin:8px 0 14px}
+    #reviewFunnel .review-counts span {flex:1;min-width:130px;background:rgba(96,145,250,.09);border-radius:12px;padding:15px}
+    #reviewFunnel .review-counts b {display:block;font-size:26px;margin-top:6px}
     .empty {
       padding: 18px;
       color: var(--muted);
@@ -488,6 +495,7 @@
       </select>
       <div class="nav" id="squadNav">
         <button class="active" data-section="overview"><i>📊</i>数据概览</button>
+        <button data-section="interactions"><i>💬</i>直播互动分析</button>
         <button data-section="users"><i>👤</i>用户管理</button>
         <button data-section="recharges"><i>🪙</i>充值记录</button>
         <button data-section="vip"><i>💎</i>VIP 订阅</button>
@@ -509,6 +517,26 @@
         </div>
       </div>
 
+      <section class="section" id="section-interactions">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>直播互动漏斗</h2>
+            <div class="tools">
+              <label>环境 <select id="goalEnv"><option value="store">商店标记</option><option value="">全部</option><option value="debug">调试</option><option value="sandbox">沙盒</option><option value="unknown">未知</option></select></label>
+              <label>构建 <input id="goalBuild" placeholder="全部构建" maxlength="24" style="width:124px"></label>
+              <button type="button" id="goalRefresh">刷新</button>
+              <label for="interactionDays">统计范围</label>
+              <select id="interactionDays">
+                <option value="1">今天</option>
+                <option value="7" selected>最近 7 天</option>
+                <option value="30">最近 30 天</option>
+              </select>
+            </div>
+          </div>
+          <div class="empty" id="interactionStatus" role="status"></div>
+          <div id="interactionReport"></div>
+        </div>
+      </section>
       <section class="section active" id="section-overview">
         <div class="panel" id="todayOverviewPanel">
           <div class="panel-head"><h2>今日 · 实时数据</h2><span class="pill active">每 30 秒自动刷新</span></div>
@@ -797,6 +825,7 @@
 
     const titles = {
       overview: ["数据概览", "实时查看产品核心运营数据"],
+      interactions: ["直播互动分析", "查看从开播、首次输入到继续互动的转化"],
       users: ["用户管理", "查看用户信息、金币、设备 ID、IP 国家/地区、充值记录和 VIP 状态"],
       recharges: ["充值记录", "查看整个产品的金币充值流水"],
       vip: ["VIP 订阅", "查看会员订阅记录和状态"],
@@ -833,7 +862,10 @@
       localStorage.setItem("squadlive.adminToken", state.token);
       loadAll();
     };
-    document.getElementById("refresh").onclick = () => loadAll();
+    document.getElementById("refresh").onclick = () => {
+      if (document.getElementById("section-interactions").classList.contains("active")) return loadLiveInteractions();
+      return loadAll();
+    };
     document.getElementById('catswipeDays').onchange = () => loadCatSwipe();
     document.getElementById('bbqDays').onchange = () => loadBBQSort();
     document.getElementById('bbqIncludeTest').onchange = () => Promise.all([loadBBQSort(), loadBBQPlayers()]);
@@ -858,6 +890,7 @@
       document.querySelectorAll(".section").forEach((item) => item.classList.toggle("active", item.id === `section-${section}`));
       document.getElementById("pageTitle").textContent = titles[section][0];
       document.getElementById("pageSub").textContent = titles[section][1];
+      if (section === "interactions") loadLiveInteractions();
     }
 
     function money(cents, currency) {
@@ -2049,11 +2082,145 @@
         const overview = await api("/v1/admin/overview");
         if (state.product !== "squadlive") return;
         renderOverview(overview.overview);
+        if (document.getElementById("section-interactions").classList.contains("active") && document.getElementById("interactionReport").childElementCount === 0) loadLiveInteractions();
         await Promise.all([loadUsers(), loadRecharges(), loadVip(), loadRewards(), loadSettings()]);
       } catch (error) {
         if (state.product !== "squadlive") return;
         document.getElementById("todayOverviewStatus").textContent = "刷新失败，当前可能为上次数据；请点击右上角刷新重试。";
         document.getElementById("overviewCards").innerHTML = `<div class="card"><div class="value">${escapeHTML(error.message)}</div><div class="label">请检查 ADMIN_TOKEN</div></div>`;
+      }
+    }
+
+    const interactionLabels = {
+      interaction_review:"评分请求",cooldown:"90 天冷却中",short:"本场不足 45 秒",no_reply:"未收到有效直接回复",
+      issue:"本场有异常",no_recording:"无可用主录像",sessions:"累计合格场次不足 2 场",replies:"累计直接回复不足 5 条",
+      eligible:"符合评分条件",earlier_candidate:"提前方案新增候选",requested:"已调用系统评分",left:"提前离开",busy:"正在操作",inactive:"不在前台",pending:"缺后续回执",
+      listen:"陪伴",practice:"练习",host:"主播",explore:"探索",unknown:"未记录",goal:"切换目的",
+      interaction_goal:"本场动作",menu:"菜单切换",command_switch:"口头或文字切换",positive:"正向反馈",problem:"遇到问题",
+      practice_saved:"标记继续",practice_resumed:"主动续练",practice_removed:"取消继续",audience_cue:"快捷互动成功",cue_unavailable:"快捷操作受限",
+      share_started:"发起分享",share_cancelled:"取消分享",share_failed:"分享失败",share_completed:"系统分享完成",video_saved:"保存视频",
+      reply: "正式 AI 回复已显示", local_reply: "有上下文的本地回复", command: "直播操作已生效", confirmation_needed: "需用户确认",
+      fallback: "免费备用回复", quota_exhausted: "AI 回复额度用尽", insufficient_coins: "金币不足",
+      service_error: "AI 服务异常", language_mismatch: "回复语言不匹配", throttled: "受回复频率限制",
+      interrupted: "互动被中断", no_result: "尚无结果记录", speech_unavailable: "语音识别不可用",
+      speech_reconnecting: "语音识别重连",
+      comments: "弹幕设置", gifts: "礼物设置", audience_prompt: "让观众参与",
+      language: "切换语言", conversation: "普通对话", voice: "语音", text: "文字",
+      interaction_diagnostic: "语音诊断", interaction_input: "用户输入", interaction_outcome: "输入结果"
+    };
+    const interactionDays = document.getElementById("interactionDays");
+    const interactionReportNode = document.getElementById("interactionReport");
+    interactionReportNode.addEventListener("click",e=>{
+      if(e.target.id==="jumpReview") document.getElementById("reviewFunnel")?.scrollIntoView({block:"start"});
+    });
+    const interactionStatus = document.getElementById("interactionStatus");
+    let interactionLoad = 0;
+    const goalEnv=document.getElementById("goalEnv"),goalBuild=document.getElementById("goalBuild");
+    goalEnv.onchange=goalBuild.onchange=document.getElementById("goalRefresh").onclick=()=>loadLiveInteractions();
+    interactionDays.onchange = () => loadLiveInteractions();
+
+    function interactionRate(numerator, denominator) {
+      return denominator ? `${numerator} / ${denominator} · ${(100 * numerator / denominator).toFixed(1)}%` : "—";
+    }
+
+    async function loadLiveInteractions() {
+      const requestId = ++interactionLoad;
+      const days = interactionDays.value;
+      const filters = new URLSearchParams({days, environment:goalEnv.value, build:goalBuild.value.trim()});
+      interactionStatus.textContent = "正在读取直播场次…";
+      interactionReportNode.replaceChildren();
+      try {
+        const report = await api(`/v1/admin/live-interactions?${filters}`);
+        if (requestId !== interactionLoad) return;
+        interactionStatus.textContent = `${report.start} 至 ${report.today}（UTC · 北京时间 08:00 换日） · ${report.sessionsTotal} 场，${report.users} 位用户 · ${report.instrumented} 场支持互动事件且未过清理期。`;
+        const cells = values => `<tr>${values.map(value => `<td>${escapeHTML(String(value ?? "—"))}</td>`).join("")}</tr>`;
+        const mappedRows = counts => Object.entries(counts)
+          .sort((a, b) => b[1] - a[1])
+          .map(([key, count]) => cells([interactionLabels[key] || key, count]));
+        const segment = (label, item) => cells([label, item.sessionsTotal, item.instrumented,
+          interactionRate(item.input, item.instrumented), interactionRate(item.feedback, item.input),
+          interactionRate(item.continued, item.feedback)]);
+        const columns = ["分组", "开播场次", "可测场次", "首句 / 可测", "曾成功 / 有输入", "成功后继续 / 曾成功"];
+        const groups = report.purposes.groups.filter(g=>g.sessions || g.actionSessions || g.charged);
+        const other = report.purposes.unattributed;
+        const label = g=>interactionLabels[g.goal] || "未记录";
+        const rv = report.reviews;
+        const reviewPanel = !rv ? "" : `
+          <section id="reviewFunnel"><h3>App Store 评分请求 · 直播结束页</h3>
+          <div class="empty">已结束 ${rv.ended} 场，收到评估 ${rv.checks} 场。历史版本或缺报场次不计为未达标。按开播日筛选，目的按结束时统计。</div>
+          ${rv.checks ? `
+          <div class="review-counts"><span>已评估用户<b>${rv.users}</b></span><span>符合条件用户<b>${rv.eligibleUsers}</b></span><span>已请求用户<b>${rv.requestedUsers}</b></span><span>请求覆盖率 · 按人<b>${(100*rv.requestedUsers/rv.users).toFixed(1)}%</b></span></div>
+          ${table(["结束目的","评估人数","符合人数","请求人数","评估场次","符合条件","已请求 / 符合","提前方案新增候选场次"],
+            [rv,...rv.groups].map(g=>cells([g===rv?"合计 · 去重":label(g),g.users,g.eligibleUsers,g.requestedUsers,g.checks,interactionRate(g.eligible,g.checks),interactionRate(g.requested,g.eligible),g.earlier])))}
+          ${table(["未达到条件 · 首个原因","场次","符合后未发出请求","场次"],["cooldown","short","no_reply","issue","no_recording","sessions","replies"].map((key,i)=>{
+            const reason=["left","busy","inactive","pending"][i];
+            return cells([interactionLabels[key],rv[key],reason?interactionLabels[reason]:"",reason?rv[reason]:""]);
+          }))}
+          <div class="empty">提前方案仅测算 · 保留冷却及异常限制，本场满 45 秒且有 2 条有效直接回复，不要求录像和累计场次。筛选期内预计新增 ${rv.additionalUsers} 位候选用户，已剔除按原条件达标的用户。未改变实际触发规则。</div>` : '<div class="empty">暂无评分评估数据，需支持该统计的客户端上报。</div>'}
+          <div class="empty">仅统计直播结束页调用系统评分接口的请求，不代表实际弹出、点击、星级或提交。排查正式流量时请按环境及构建筛选。</div></section>`;
+        interactionReportNode.innerHTML = `
+          ${rv ? '<button id="jumpReview" type="button">查看评分请求统计 ↓</button>' : ''}
+          <h3 class="empty">本场目的 · 首句和同场继续</h3>
+          <div class="empty">按开播时的选择分组，同一用户可体验不同方式。仅结束回执与实际输入条数一致的场次参与首句统计，未结束、缺报、历史未记录不作零互动。环境为客户端标记。</div>
+          ${table(["目的","人数","开播","完整结束","30 秒内开口","首句成功","首句缺结果","失败后恢复","成功后 60 秒续聊","切换场次"],groups.map(g=>cells([label(g),g.users,g.sessions,g.complete,interactionRate(g.first30,g.complete),interactionRate(g.firstOK,g.inputs),g.missing,interactionRate(g.recovered,g.failed),interactionRate(g.continued,g.firstOK),g.changed])))}
+          <h3 class="empty">首次开播后回访 · 使用结果</h3>
+          ${table(["目的","次日互动","第七日互动","正向 / 问题","标记 / 续练","观众快捷成功","分享发起 / 完成","取消 / 失败","保存视频"],groups.map(g=>cells([label(g),interactionRate(...g.d1),interactionRate(...g.d7),g.positive+" / "+g.problem,g.bookmarks+" / "+g.resumed,g.cues,g.shareRequested+" / "+g.shared,g.shareCancelled+" / "+g.shareFailed,g.saved])))}
+          <div class="empty">回访分母为首次开播完整且观察日已结束的人数，按 UTC 计算，仅看筛选范围内再次主动输入。回访按开播目的分组，反馈、续练及分享按操作时的目的分组，同类操作在同一目的下按场次去重。分享完成来自系统回执。</div>
+          ${reviewPanel}
+          <h3 class="empty">金币与付费 · 按用途核对</h3>
+          ${table(["目的","回复金币","扣费条数","已显示 / 扣费","继续提问 / 已显示","观众金币","正式充值笔数","有金额订阅记录"],[...groups.map(g=>cells([label(g),g.aiCoins,g.charged,interactionRate(g.delivered,g.charged),interactionRate(g.continuedAfterSpend,g.delivered),g.viewerCoins,g.recharges,g.subscriptions])),cells(["未归属",other.aiCoins,"—","—","—",other.viewerCoins,other.recharges,other.subscriptions])])}
+          <div class="empty">回复金币按钱包与输入编号核对，归入当轮目的。其他金额按同期单一目的且结束完整的开播账号分组，多目的或无法匹配单列。订阅按起始日期和当前非撤销记录统计，排除零金额，不代表实际结算。缺少显示回执需复核。</div>
+          <h3 class="empty">全场互动 · 包含重试后成功</h3>
+          <div class="empty">历史可查：${report.legacyInput} / ${report.sessionsTotal} 场有旧版语音或文字上报。完整漏斗仅统计支持新埋点且记录仍完整的场次。系统欢迎语和自动弹幕不计入。今日数据仍在累计。</div>
+          ${table(columns, [segment("全部", report), segment("首次开播", report.firstLive), segment("回访开播", report.returning)])}
+          <div class="empty">首句等待中位数：${report.firstInputMedian == null ? "—" : `${report.firstInputMedian.toFixed(1)} 秒`}。累计输入：语音 ${report.channels.voice} 次，文字 ${report.channels.text} 次。</div>
+          ${table(["首句渠道", "场次", "有效反馈 / 首句", "成功后继续 / 曾成功"],
+            Object.entries(report.byFirstChannel).map(([channel, item]) => cells([
+              interactionLabels[channel], item.input, interactionRate(item.feedback, item.input),
+              interactionRate(item.continued, item.feedback)
+            ])))}
+          <h3 class="empty">每场有效输入轮数</h3>
+          ${table(["0 轮", "1 轮", "2–4 轮", "5 轮以上"], report.instrumented ? [cells(Object.values(report.distribution))] : [])}
+          <h3 class="empty">反馈和失败原因</h3>
+          ${table(["结果或语音状态", "次数"], mappedRows(report.reasons))}
+          <h3 class="empty">重复要求与疑似未识别指令</h3>
+          <div class="empty">重复指同一场短时间内再次发出相同内容。疑似未识别按弹幕、礼物等用语和实际结果推断，可能包含普通聊天。</div>
+          ${table(["意图", "重复次数", "疑似未识别次数"], [...new Set([...Object.keys(report.repeated), ...Object.keys(report.suspectedUnmatched)])]
+            .map(key => cells([interactionLabels[key] || key, report.repeated[key] || 0, report.suspectedUnmatched[key] || 0])))}
+          <h3 class="empty">每日趋势</h3>
+          ${table(["日期（UTC）", ...columns.slice(1)], report.daily.map(item => segment(item.date, item)))}
+          <h3 class="empty">最近可测场次</h3>
+          <div class="empty">最多显示 60 场。展开查看输入和反馈时间线。</div>
+          ${table(["开播时间", "版本 / 构建", "开始 → 结束", "场次", "首句", "轮数", "最后结果", "第二次互动", "详情"],
+            report.sessions.map(session => `<tr><td>${escapeHTML(time(session.startedAt))}</td>
+              <td>${escapeHTML(session.appVersion || "—")} / ${escapeHTML(session.build || "—")}</td>
+              <td>${interactionLabels[session.goal] || "—"} → ${interactionLabels[session.finalGoal] || "—"}</td><td>${session.firstLive ? "首次" : "回访"} · ${session.ended ? `${session.durationSeconds} 秒` : "未收到结束事件"}</td>
+              <td>${interactionLabels[session.channel] || "—"}</td><td>${session.turns}</td>
+              <td>${interactionLabels[session.lastOutcome] || (session.turns ? "尚无结果记录" : "—")}</td>
+              <td>${session.continued ? "有" : session.feedback ? (session.ended ? "没有记录" : "尚未记录") : "—"}</td>
+              <td><button type="button" class="secondary" data-interaction-session="${escapeHTML(session.id)}">时间线</button></td></tr>`))}
+          <div id="interactionTimeline" role="region" aria-label="场次时间线" tabindex="-1"></div>`;
+        for (const button of interactionReportNode.querySelectorAll("[data-interaction-session]")) {
+          button.onclick = async () => {
+            const timeline = document.getElementById("interactionTimeline");
+            timeline.textContent = "正在读取时间线…";
+            timeline.focus();
+            const selection = Symbol();
+            timeline.selection = selection;
+            try {
+              const detail = await api(`/v1/admin/live-interactions?${filters}&session=${encodeURIComponent(button.dataset.interactionSession)}`);
+              if (!timeline.isConnected || timeline.selection !== selection) return;
+              timeline.innerHTML = table(["时间", "事件", "目的", "轮次", "渠道", "意图", "结果", "重复"],
+                detail.events.map(event => cells([time(event.createdAt), interactionLabels[event.type], interactionLabels[event.goal],
+                  event.turn || "—", interactionLabels[event.channel], interactionLabels[event.intent],
+                  interactionLabels[event.reason], event.repeated === true ? "是" : "—"])));
+            } catch (error) {
+              if (timeline.selection === selection) timeline.textContent = error.message;
+            }
+          };
+        }
+      } catch (error) {
+        if (requestId === interactionLoad) interactionStatus.textContent = `读取失败。重试或检查后台访问凭据。 ${error.message}`;
       }
     }
 
