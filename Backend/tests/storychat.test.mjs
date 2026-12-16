@@ -74,3 +74,38 @@ test('banquet private conversations isolate characters and reject ending data be
  }
  assert.equal(Object.values(await api.report())[0].attempts,3);
 });
+
+test('named dialogue follows knowledge, allows silence and preserves the existing legacy response contract',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-named-'));
+ const calls=[];
+ let output;
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+   calls.push(messages);
+   return {source:'openai',content:JSON.stringify(output)};
+ });
+ const b={chapter:'6B',scene:'past',character:'ensemble',text:'Who actually delivered that letter?',target:'all',tags:[],history:['旁Vivian brought a letter.'],dialogueVersion:2};
+ const turn=(extra={})=>api.handle('turn',{...b,...extra},'test-ip');
+ assert.equal((await turn({dialogueVersion:3})).status,400);
+ assert.equal(calls.length,0);
+ const v={speaker:'vivian',text:'I brought it to the table.'};
+ const l={speaker:'lucas',text:'Who handed it to you?'};
+ const d={speaker:'dante',text:'Did the courier sign anything?'};
+ output=[v,d];
+ const ok=await turn();
+ assert.deepEqual(ok.body,{source:'openai',dialogueVersion:2,lines:[v,d]});
+ assert.match(calls[0][0].content,/Vivian brought the sealed envelope/);
+ assert.doesNotMatch(calls[0][0].content,/Godmother|exiled/);
+ output=[l,v,d];
+ assert.equal((await turn({target:'dante'})).status,502);
+ assert.match(calls.at(-1)[0].content,/MUST be dante/);
+ output=[l,d,{speaker:'lucas',text:'I never saw the receipt.'}];
+ assert.equal((await turn({target:'lucas'})).status,200);
+ for(const bad of [[v,d],[l,l],[{...l,text:'This is for Lucas alone.'},d],[l,{...d,text:'Evelyn: yes'}],[l,{...d,text:l.text}],[d,{speaker:'evelyn',text:'yes'}],[l]]){
+   output=bad;
+   assert.equal((await turn({scene:'6B'})).status,502);
+ }
+ output=['first','second','third'];
+ assert.deepEqual((await turn({dialogueVersion:undefined})).body.lines.map(line=>line.speaker),['lucas','dante','vivian']);
+ assert.equal(calls.length,11);
+ assert.equal(Object.values(await api.report())[0].attempts,11);
+});
