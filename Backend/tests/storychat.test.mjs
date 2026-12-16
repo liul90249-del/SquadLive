@@ -26,3 +26,28 @@ test('isolated metrics, role and route memory, quota survives restart',async()=>
  assert.equal((await api.report())['2026-01-01'].events['choice_select/1/A'],1);
  assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/private message|Dante|hello/);
 });
+test('OpenAI-first turns keep past and present separate and validate speakers before spending',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-cast-'));
+ const body={chapter:'6B',character:'ensemble',scene:'past',target:'vivian',text:'Who sent the letter?',tags:[],history:['但Who was there?']};
+ let calls=0;
+ const api=storyService(dir,undefined,undefined,async ({messages})=>{
+  calls++;
+  if(calls===1){
+   assert.match(messages[0].content,/vivian, lucas, dante/);
+   assert.doesNotMatch(messages[0].content,/Godmother|exiled/);
+   return {content:'["It was the driver.","Which driver?","Call the one outside."]',source:'openai'};
+  }
+  if(calls===2)return {content:'["only one"]',source:'openai'};
+  return {content:'A reply',source:'deepseek'};
+ });
+ for(const bad of [{scene:'6A'},{scene:'6B'},{tags:['1-A']},{history:['Xunknown']},{target:'eve'}])
+ assert.equal((await api.handle('turn',{...body,...bad},'x')).status,400);
+ assert.equal(calls,0);
+ const response=await api.handle('turn',body,'x');
+ assert.deepEqual(response.body.lines.map(l=>l.speaker),['vivian','lucas','dante']);
+ assert.equal(response.body.source,'openai');
+ assert.equal((await api.handle('turn',body,'x')).status,502);
+ const dm=await api.handle('turn',{...body,character:'lucas',history:[]},'x');
+ assert.equal(dm.body.source,'deepseek');
+ assert.equal(dm.body.answer,'A reply');
+});

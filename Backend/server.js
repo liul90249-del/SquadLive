@@ -1634,10 +1634,10 @@ async function route(req, res) {
   if (req.method === "OPTIONS") return jsonResponse(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  if(req.method==='POST' && ['/v1/storychat/chat','/v1/storychat/events'].includes(url.pathname)){
+  if(req.method==='POST' && ['/v1/storychat/chat','/v1/storychat/events','/v1/storychat/turn'].includes(url.pathname)){
     const action=url.pathname.split('/').pop();
     if(!allowWebReturnRequest(req,'storychat-'+action))return jsonResponse(res,429,{error:'Slow down'});
-    const reply=await drama.handle(action,await readJSON(req,action==='chat'?24576:1024),clientIPAddress(req)||'unknown');
+    const reply=await drama.handle(action,await readJSON(req,action==='events'?1024:32768),clientIPAddress(req)||'unknown');
     return jsonResponse(res,reply.status,reply.body);
   }
   if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){
