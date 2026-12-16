@@ -17,8 +17,27 @@ const choices={
  '6C':['made Dante restrain Lucas','asked Dante to bow','ordered them both to submit']
 };
 const endings={'6A':'Lucas saved Evelyn and they reconciled','6B':'Evelyn became Godmother beside Dante and Lucas was exiled','6C':'Evelyn rules alone and both men bowed'};
-const events=new Set(['story_start','chapter_start','choice_view','choice_select','ending_view','rewind','chat_open','chat_send','chat_result','paywall_view','demo_unlock','subtitle_change','scene_start','turn_complete','turn_fail']);
-const details=new Set(['none','A','B','C','lucas','dante','vivian','cloud','local','script','coins','ending','en','es','zh-Hans','zh-Hant','ja','ko','past','sequel']);
+const events={
+ "story_start":["none"],
+ "chapter_start":["none"],
+ "choice_view":["none"],
+ "ending_view":["none"],
+ "rewind":["none"],
+ "choice_select":["A","B","C"],
+ "chat_open":["lucas","dante","vivian"],
+ "chat_send":["lucas","dante","vivian"],
+ "chat_result":["cloud","local","script"],
+ "paywall_view":["coins","ending"],
+ "demo_unlock":["ending"],
+ "subtitle_change":["en","es","zh-Hans","zh-Hant","ja","ko"],
+ "scene_start":["past","sequel"],
+ "turn_fail":["past","sequel"],
+ "turn_complete":["past","sequel","cloud"],
+ "chapter_watch":["s10","s30","s60"],
+ "film_send":["private","duo"],
+ "film_result":["private","duo"],
+ "film_fail":["private","duo"]
+};
 const fail=(status,error)=>({status,body:{error}});
 export function storyService(directory,complete=requestDeepSeekCompletion,now=()=>new Date(),live=requestLiveCompletion){
  const dir=join(directory,'storychat'),file=join(dir,'metrics.json');
@@ -45,7 +64,8 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
  async handle(action,b,ip){
   if(!b||typeof b!=='object'||!chapters.includes(b.chapter))return fail(400,'invalid chapter');
   if(action==='events'){
-   if(!events.has(b.name)||!details.has(b.detail))return fail(400,'invalid event');
+   if(typeof b.name!=='string'||!Object.hasOwn(events,b.name)||!events[b.name].includes(b.detail)
+      ||Object.keys(b).some(k=>!['name','chapter','detail'].includes(k)))return fail(400,'invalid event');
    await update(r=>{const k=[b.name,b.chapter,b.detail].join('/');r.events[k]=(r.events[k]||0)+1;});
    return {status:200,body:{accepted:true}};
   }

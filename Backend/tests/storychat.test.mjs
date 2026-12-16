@@ -161,3 +161,19 @@ test('film turns enforce cue, thread shape, cast order and shared budget',async(
  assert.equal((await run()).status,429);
  assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/Private answer|Sign it/);
 });
+test('watch milestones and cue follow-ups accept only anonymous, typed counters',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-watch-'));
+ const api=storyService(dir,undefined,()=>new Date('2026-12-16T09:00:00Z'));
+ const send=(name,detail,extra={})=>api.handle('events',{chapter:'6B',name,detail,...extra});
+ for(const mark of ['s10','s30','s60'])assert.equal((await send('chapter_watch',mark)).status,200);
+ for(const name of ['film_send','film_result','film_fail'])for(const scope of ['private','duo'])
+   assert.equal((await send(name,scope)).status,200);
+ for(const args of [['chapter_watch','s20'],['chapter_watch','private'],['film_result','lucas'],
+   ['film_send','duo',{text:'secret'}],['film_result','duo',{cue:'L123'}],['__proto__','none'],
+   ['choice_select','duo'],[['film_fail'],'private']])assert.equal((await send(...args)).status,400);
+ const day=(await api.report())['2026-12-16'];
+ assert.equal(day.attempts,0);
+ assert.equal(Object.keys(day.events).length,9);
+ assert.equal(day.events['film_send/6B/duo'],1);
+ assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/secret|L123/);
+});
