@@ -1,3 +1,4 @@
+import {storyService} from "./storychat.mjs";
 import { sessionMetadata, validGoal, goalGuidance } from "./live-goals.mjs";
 import { interactionEvent, liveInteractionReport } from "./live-interaction-report.mjs";
 import { createLiveAIRounds, liveAIRoundPolicy } from "./live-ai-rounds.mjs";
@@ -1628,10 +1629,21 @@ const liveAIRounds = createLiveAIRounds({
   }
 });
 
+const drama=storyService(dataDir);
 async function route(req, res) {
   if (req.method === "OPTIONS") return jsonResponse(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if(req.method==='POST' && ['/v1/storychat/chat','/v1/storychat/events'].includes(url.pathname)){
+    const action=url.pathname.split('/').pop();
+    if(!allowWebReturnRequest(req,'storychat-'+action))return jsonResponse(res,429,{error:'Slow down'});
+    const reply=await drama.handle(action,await readJSON(req,action==='chat'?24576:1024),clientIPAddress(req)||'unknown');
+    return jsonResponse(res,reply.status,reply.body);
+  }
+  if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){
+    if(!requireAdmin(req,res))return;
+    return jsonResponse(res,200,await drama.report());
+  }
   if(req.method==='GET'&&['/.well-known/apple-app-site-association','/apple-app-site-association'].includes(url.pathname)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'public, max-age=300'});return res.end(JSON.stringify(cleanerAssociationFile));
   }
