@@ -47,7 +47,30 @@ test('OpenAI-first turns keep past and present separate and validate speakers be
  assert.deepEqual(response.body.lines.map(l=>l.speaker),['vivian','lucas','dante']);
  assert.equal(response.body.source,'openai');
  assert.equal((await api.handle('turn',body,'x')).status,502);
- const dm=await api.handle('turn',{...body,character:'lucas',history:[]},'x');
+ const dm=await api.handle('turn',{chapter:'6B',text:'Hello',tags:[],character:'lucas',history:[]},'x');
  assert.equal(dm.body.source,'deepseek');
  assert.equal(dm.body.answer,'A reply');
+});
+test('banquet private conversations isolate characters and reject ending data before metering',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-banquet-'));
+ const requests=[];
+ const api=storyService(dir,undefined,undefined,async ({messages})=>{
+   requests.push(messages);
+   return {content:'Only the driver knows.',source:'openai'};
+ });
+ const body={chapter:'1',scene:'past',character:'vivian',tags:[],history:['question','answer'],text:'Who delivered it?'};
+ for(const bad of [{chapter:'6B'},{chapter:'6C',character:'lucas'},{tags:['1-A']},{target:'all'},{scene:'6A'},{character:'eve'},{history:['odd']},{history:Array(8).fill('no')}]){
+   assert.equal((await api.handle('turn',{...body,...bad},'x')).status,400);
+ }
+ assert.equal((await api.handle('chat',body,'x')).status,400);
+ assert.equal(requests.length,0);
+ for(const character of ['vivian','lucas','dante']){
+   const response=await api.handle('turn',{...body,character},'x');
+   assert.equal(response.body.source,'openai');
+   const messages=requests.at(-1);
+   assert.match(messages[0].content,new RegExp('^You play '+character+',','i'));
+   assert.doesNotMatch(messages[0].content,/Godmother|exile|Ending:|Earlier choices|reconciled/i);
+   assert.deepEqual(messages.slice(1).map(x=>x.content),[...body.history,body.text]);
+ }
+ assert.equal(Object.values(await api.report())[0].attempts,3);
 });
