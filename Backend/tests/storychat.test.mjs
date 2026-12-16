@@ -259,3 +259,38 @@ test('paused replies use the current caption, respect incomplete narration and s
  assert.equal(prompts[1][2].content,'What did you mean?');
  assert.equal(Object.values(await api.report())[0].attempts,2);
 });
+
+test('public solo reply is opt-in, addressed, and isolated from ensemble and paused formats',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-addressed-'));
+ const calls=[];
+ let response;
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+   calls.push(messages);
+   return {content:JSON.stringify(response),source:'openai'};
+ });
+ const request={chapter:'1',scene:'past',character:'ensemble',target:'lucas',dialogueVersion:2,
+   text:'Just the flower name?',tags:[],history:['我Remember the blue flower.','卢I remember.'],replyMode:'solo'};
+ const turn=patch=>api.handle('turn',{...request,...patch},'ip');
+ for(const patch of [{target:'all'},{target:'nobody'},{replyMode:'unsafe'},{replyMode:true},
+  {dialogueVersion:undefined},{chapter:'6B',scene:'6B',target:'vivian'},{chapter:'2',scene:'now',cue:'L140.4'}])
+  assert.equal((await turn(patch)).status,400);
+ assert.equal(calls.length,0);
+ for(const scene of ['past','6A','6B','6C']){
+  const target=scene==='past'?'vivian':scene==='6B'?'dante':'lucas';
+  response=[{speaker:target,text:'Blue flower.'}];
+  const result=await turn({target,scene,chapter:scene==='past'?'1':scene});
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body,{source:'openai',dialogueVersion:2,replyMode:'solo',lines:response});
+  assert.match(calls.at(-1)[0].content,new RegExp('Only '+target+' may reply'));
+  assert.doesNotMatch(calls.at(-1)[0].content,/two distinct|new clue or disagreement/);
+  assert.equal(JSON.parse(calls.at(-1)[1].content).publicDialogue.length,2);
+ }
+ const l={speaker:'lucas',text:'Blue flower.'},d={speaker:'dante',text:'I saw it too.'};
+ for(response of [[],[d],[l,d],[l,l],[{...l,text:'Lucas: answer'}]])assert.equal((await turn({})).status,502);
+ const {replyMode,...normal}=request;
+ response=[l];
+ assert.equal((await api.handle('turn',normal,'ip')).status,502);
+ response=[l,d];
+ assert.equal((await api.handle('turn',normal,'ip')).status,200);
+ assert.match(calls.at(-1)[0].content,/Keep every reply on the current topic/);
+});
