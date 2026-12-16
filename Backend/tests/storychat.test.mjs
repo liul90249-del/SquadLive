@@ -177,3 +177,33 @@ test('watch milestones and cue follow-ups accept only anonymous, typed counters'
  assert.equal(day.events['film_send/6B/duo'],1);
  assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/secret|L123/);
 });
+test('paused episode chat keeps the selected cast, current captions and round history separate',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-now-'));
+ let seen=[], speakers=['vivian'];
+ const live=async({messages})=>{
+  seen.push(messages);
+  return {source:'openai',content:JSON.stringify(speakers.map((speaker,i)=>({speaker,text:'Reply '+i})))};
+ };
+ const api=storyService(dir,undefined,undefined,live);
+ const base={chapter:'2',scene:'now',cue:'2-B#14',quote:'A knock at the door.',character:'vivian',
+  history:[['Who?','Private answer']],tags:[],text:'Was it you?',dialogueVersion:2};
+ const turn=patch=>api.handle('turn',{...base,...patch},'ip');
+ for(const args of [{cue:'2-B#15'},{cue:'2-B#-1'},{cue:'2-B#0#'},{cue:'2-B#'},{cue:'__proto__#1'},
+  {cue:'3-C#1'},{cue:'5-end#0',chapter:'5'},{cue:'6C#0',chapter:'6C'},{character:'ensemble'},
+  {tags:['1-A']},{target:'lucas'},{choice:'A'},{history:[['x','a','b']]},{character:'evelyn'}])
+  assert.equal((await turn(args)).status,400,JSON.stringify(args));
+ assert.equal(seen.length,0);
+ assert.equal((await turn({})).status,200);
+ assert.deepEqual(JSON.parse(seen[0][1].content),{quote:base.quote,history:[{Evelyn:'Who?',vivian:'Private answer'}]});
+ const group={character:'ensemble',history:[]};
+ assert.equal((await turn(group)).status,502);
+ speakers=['lucas','dante','vivian'];
+ assert.equal((await turn(group)).status,200);
+ assert.doesNotMatch(JSON.stringify(seen[2]),/Private answer/);
+ assert.equal((await turn({...group,chapter:'6A',cue:'6A-end#29'})).status,502);
+ speakers.pop();
+ assert.equal((await turn({...group,chapter:'6A',cue:'6A-end#29'})).status,200);
+ for(let i=5;i<12;i++)assert.equal((await turn({...group,chapter:'6B',cue:'6B#0'})).status,200);
+ assert.equal((await turn(group)).status,429);
+ assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/Private answer|knock|Was it you/);
+});

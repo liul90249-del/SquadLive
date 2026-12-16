@@ -34,9 +34,9 @@ const events={
  "turn_fail":["past","sequel"],
  "turn_complete":["past","sequel","cloud"],
  "chapter_watch":["s10","s30","s60"],
- "film_send":["private","duo"],
- "film_result":["private","duo"],
- "film_fail":["private","duo"]
+ "film_send":["private","duo","now_private","now_group"],
+ "film_result":["private","duo","now_private","now_group"],
+ "film_fail":["private","duo","now_private","now_group"]
 };
 const fail=(status,error)=>({status,body:{error}});
 export function storyService(directory,complete=requestDeepSeekCompletion,now=()=>new Date(),live=requestLiveCompletion){
@@ -74,7 +74,7 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   const banquet=action==='turn'&&!group&&chapter==='1'&&b.scene==='past'&&['lucas','dante','vivian'].includes(character);
   let context;
   const memory=[];
-  if(b.scene==='film'){
+  if(b.scene==='film'||b.scene==='now'){
    if(action!=='turn'||!(context=filmContext(b)))return fail(400,'invalid film turn');
   }else{
    const earlyGroup=group&&chapter==='1'&&b.scene==='past'&&b.dialogueVersion===2;
