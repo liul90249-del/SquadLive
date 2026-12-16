@@ -1,4 +1,5 @@
 import {requestLiveCompletion} from './live-ai-completion.mjs';
+import {recapContext,recapReply} from './story-recap.mjs';
 import {filmContext,ensembleContext,sceneReply} from './story-ensemble.mjs';
 import {readFile,mkdir,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -74,7 +75,9 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   const banquet=action==='turn'&&!group&&chapter==='1'&&b.scene==='past'&&['lucas','dante','vivian'].includes(character);
   let context;
   const memory=[];
-  if(b.scene==='film'||b.scene==='now'){
+  if(character==='recap'){
+   if(action!=='turn'||!(context=recapContext(b)))return fail(400,'invalid recap');
+  }else if(b.scene==='film'||b.scene==='now'){
    if(action!=='turn'||!(context=filmContext(b)))return fail(400,'invalid film turn');
   }else{
    const earlyGroup=group&&chapter==='1'&&b.scene==='past'&&b.dialogueVersion===2;
@@ -100,6 +103,7 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
    r.attempts++;r.limits[key]=(r.limits[key]||0)+1;return true;
   });
   if(!allowed)return fail(429,'daily demo limit');
+  if(character==='recap')return recapReply(context,live);
   if(context)return sceneReply(context,live);
   const banquetRole={
    lucas:'Lucas, emotionally torn and anxious to see the letter. Vivian has told you it is for you alone.',
