@@ -131,3 +131,30 @@ test('paused viewing opens only the alternate banquet without a fabricated endin
  assert.match(calls[0][0].content,/Alternate anniversary banquet/);
  assert.equal(Object.values(await api.report())[0].attempts,12);
 });
+test('film turns enforce cue, thread shape, cast order and shared budget',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-film-'));
+ let messages, lines=[{speaker:'lucas',text:'I hesitated.'}];
+ const api=storyService(dir,undefined,undefined,async input=>{
+  messages=input.messages;
+  return {source:'openai',content:JSON.stringify(lines)};
+ });
+ const base={scene:'film',chapter:'2',cue:'L140.4',character:'lucas',dialogueVersion:2,quote:'Sign it.',text:'Why?',tags:[],history:[['When?','Private answer']]};
+ const run=(args={})=>api.handle('turn',{...base,...args},'ip');
+ for(const args of [{cue:'__proto__'},{chapter:'6A'},{character:'dante'},{tags:['1-A']},{target:'all'},{character:'ensemble'},{history:[['x']]},{history:Array(4).fill(base.history[0])},{text:''},{quote:null}])
+  assert.equal((await run(args)).status,400);
+ assert.equal(messages,undefined);
+ assert.equal((await run()).status,200);
+ assert.equal(JSON.parse(messages[1].content).history[0].lucas,'Private answer');
+ const group={character:'ensemble',history:[]};
+ assert.equal((await run(group)).status,502);
+ lines.push({speaker:'dante',text:'You pushed her.'});
+ assert.equal((await run(group)).status,200);
+ assert.doesNotMatch(JSON.stringify(messages),/Private answer/);
+ assert.equal((await run()).status,502);
+ lines.reverse();
+ assert.equal((await run(group)).status,502);
+ lines.pop();
+ for(let i=5;i<12;i++)assert.equal((await run({chapter:'6C',cue:'L559.73',character:'dante',history:[]})).status,200);
+ assert.equal((await run()).status,429);
+ assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/Private answer|Sign it/);
+});

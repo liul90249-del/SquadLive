@@ -1,5 +1,5 @@
 import {requestLiveCompletion} from './live-ai-completion.mjs';
-import {ensembleContext,sceneReply} from './story-ensemble.mjs';
+import {filmContext,ensembleContext,sceneReply} from './story-ensemble.mjs';
 import {readFile,mkdir,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -52,30 +52,35 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   const {chapter,character,text,tags,history}=b;
   const group=action==='turn'&&character==='ensemble';
   const banquet=action==='turn'&&!group&&chapter==='1'&&b.scene==='past'&&['lucas','dante','vivian'].includes(character);
-  const earlyGroup=group&&chapter==='1'&&b.scene==='past'&&b.dialogueVersion===2;
-  const regular=Object.hasOwn(endings,chapter)&&(group||(!Object.hasOwn(b,'scene')&&['lucas','dante'].includes(character)));
-  if(!['turn','chat'].includes(action)||(!banquet&&!regular&&!earlyGroup)
-   ||(banquet&&(tags?.length!==0||Object.hasOwn(b,'target')))
-   ||typeof text!=='string'||!text.trim()||text.length>1000
-   ||!Array.isArray(history)||history.length>(group?12:6)||(!group&&history.length%2)||history.some(s=>typeof s!=='string'||s.length>1200)
-   ||!Array.isArray(tags)||tags.length>6)return fail(400,'invalid conversation');
-  let last=0;
+  let context;
   const memory=[];
-  for(const tag of tags){
-   if(typeof tag!=='string'||!/^([1-5]|6[ABC])-[ABC]$/.test(tag))return fail(400,'invalid choice');
-   const [ch,letter]=tag.split('-');
-   if(+ch[0]<=last||(ch==='5'&&letter!==chapter[1])||(ch[0]==='6'&&ch!==chapter))return fail(400,'inconsistent route');
-   last=+ch[0];memory.push(choices[ch]['ABC'.indexOf(letter)]);
+  if(b.scene==='film'){
+   if(action!=='turn'||!(context=filmContext(b)))return fail(400,'invalid film turn');
+  }else{
+   const earlyGroup=group&&chapter==='1'&&b.scene==='past'&&b.dialogueVersion===2;
+   const regular=Object.hasOwn(endings,chapter)&&(group||(!Object.hasOwn(b,'scene')&&['lucas','dante'].includes(character)));
+   if(!['turn','chat'].includes(action)||(!banquet&&!regular&&!earlyGroup)
+    ||(banquet&&(tags?.length!==0||Object.hasOwn(b,'target')))
+    ||typeof text!=='string'||!text.trim()||text.length>1000
+    ||!Array.isArray(history)||history.length>(group?12:6)||(!group&&history.length%2)||history.some(s=>typeof s!=='string'||s.length>1200)
+    ||!Array.isArray(tags)||tags.length>6)return fail(400,'invalid conversation');
+   let last=0;
+   for(const tag of tags){
+    if(typeof tag!=='string'||!/^([1-5]|6[ABC])-[ABC]$/.test(tag))return fail(400,'invalid choice');
+    const [ch,letter]=tag.split('-');
+    if(+ch[0]<=last||(ch==='5'&&letter!==chapter[1])||(ch[0]==='6'&&ch!==chapter))return fail(400,'inconsistent route');
+    last=+ch[0];memory.push(choices[ch]['ABC'.indexOf(letter)]);
+   }
+   context=group?ensembleContext(b,memory,endings[chapter]):null;
+   if(group&&!context)return fail(400,"invalid scene");
   }
-  const context=group?ensembleContext(b,memory,endings[chapter]):null;
-  if(group&&!context)return fail(400,"invalid scene");
   const allowed=await update((r,day)=>{
    const key=createHash('sha256').update(day+'|'+ip).digest('hex');
    if(r.attempts>=60||r.limits[key]>=12)return false;
    r.attempts++;r.limits[key]=(r.limits[key]||0)+1;return true;
   });
   if(!allowed)return fail(429,'daily demo limit');
-  if(group)return sceneReply(context,live);
+  if(context)return sceneReply(context,live);
   const banquetRole={
    lucas:'Lucas, emotionally torn and anxious to see the letter. Vivian has told you it is for you alone.',
    dante:'Dante, observant and restrained. Question why Vivian chose a crowded banquet for a private delivery.',
