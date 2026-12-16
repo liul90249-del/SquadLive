@@ -191,7 +191,9 @@ The backend is the source of truth for coin balances after this deployment:
 - Verified StoreKit claims return the complete server balance instead of asking the client to add coins locally.
 - Lobby and in-live audience purchases are charged through `POST /v1/audience/commit`.
 - A newly created user receives one server-authoritative free lobby start; the first live is marked as used when the start is committed, and lobby audience costs apply from the second live onward. In-live viewer purchases are never covered by this promotion.
-- Share rewards are granted through `POST /v1/rewards/share-submissions`.
+- Deploy the API, share-post.mjs and admin together before the iOS update. Verify the authenticated GET /v1/rewards/share-submissions policy and wallet using an isolated account. New clients require this response before submitting. Keep the single-writer deployment for the JSON wallet.
+- POST /v1/rewards/share-submissions checks the post shape only. Legacy clients with an existing device wallet may submit links. Screenshot-only claims are no longer accepted. New clients send the policy version and installation token. The initial credit is exposed to plausible but unpublished links until manual review.
+- Each new submission snapshots its schedule. Reviewers verify the author, public clip and visible social likes once, paste a direct URL for short links, and enter an integer count. The API subtracts the 100 daily payment from the highest eligible tier. Only one non-rejected claim per submission day. Replacements do not earn the daily payment again. Existing legacy claims retain the manual bonus and cap. Do not roll back to a server without schedule support while new claims are pending.
 - Wallet operation IDs make retries idempotent and prevent duplicate charges or duplicate daily rewards.
 - The first valid share submission of each calendar day grants 100 coins. Daily reset uses `REWARD_TIME_ZONE` and defaults to `Asia/Shanghai`.
 - If the backend is unavailable, paid actions are blocked and the cached balance is display-only.

@@ -1,4 +1,5 @@
 import {storyService} from "./storychat.mjs";
+import { sharePost, proofSummary, rewardSchedule, postKey, reviewAward } from "./share-post.mjs";
 import { sessionMetadata, validGoal, goalGuidance } from "./live-goals.mjs";
 import { interactionEvent, liveInteractionReport } from "./live-interaction-report.mjs";
 import { createLiveAIRounds, liveAIRoundPolicy } from "./live-ai-rounds.mjs";
@@ -1203,6 +1204,9 @@ function userDetail(store, userId) {
       ...adminUserPublic(user),
       ...userLiveSummary(store, userId),
       activity: userActivityReport(store).byUser.get(userId),
+      installationCount: Object.values(store.userIdsByDevice).filter(id => id === userId).length,
+      otherWalletsAtLastIP: user.lastIPAddress ? Object.values(store.users)
+        .filter(other => other.id !== userId && other.lastIPAddress === user.lastIPAddress).length : null,
       firstIPAddress: user.firstIPAddress || "",
       ipHistory: Array.isArray(user.ipHistory) ? user.ipHistory.slice(0, 10) : []
     },
@@ -2474,62 +2478,88 @@ async function route(req, res) {
     return jsonResponse(res, 200, { user, subscription, note: "Mock subscription. Replace with App Store receipt validation." });
   }
 
-  if (req.method === "POST" && url.pathname === "/v1/rewards/share-submissions") {
-    const body = await readJSON(req);
-    const user = walletUser(store, body, req);
-    if (!user) return jsonResponse(res, 400, { error: "Invalid device account" });
-    const operationId = walletOperationId(body);
-    if (!operationId) return jsonResponse(res, 400, { error: "Invalid wallet operation ID" });
-    const existingOperation = store.walletOperations[operationId];
-    if (existingOperation && existingOperation.userId !== user.id) {
-      return jsonResponse(res, 409, { error: "Wallet operation belongs to another account" });
+  if (url.pathname === "/v1/rewards/share-submissions" && ["GET","POST"].includes(req.method)) {
+    res.setHeader("cache-control", "no-store");
+    const body = req.method === "POST" ? await readJSON(req) : null;
+    // Older builds submitted using their existing device wallet. Never use this
+    // fallback to read history or to override failed bearer authentication.
+    const legacy = req.method === "POST" && !req.headers.authorization && !body?.policyVersion;
+    const user = legacy ? store.users[store.userIdsByDevice[body?.deviceId]] : await verifiedLiveWallet(store, req);
+    if (!user || (body && (typeof body.deviceId !== "string" || store.userIdsByDevice[body.deviceId] !== user.id))) {
+      return jsonResponse(res, 401, {error:"Wallet authentication required"});
     }
-    if (existingOperation) {
-      const existingSubmission = Object.values(store.rewardSubmissions)
-        .find((item) => item.operationId === operationId && item.userId === user.id);
-      return jsonResponse(res, 200, {
-        user: userPublic(user),
-        submission: existingSubmission || null,
-        duplicate: true
-      });
-    }
-    const day = rewardDayKey();
-    const baseRewardGranted = user.shareRewardDays[day] !== true;
-    if (baseRewardGranted) {
-      user.coins += 100;
-      user.shareRewardDays[day] = true;
-      recordCoinTransaction(store, {
-        userId: user.id,
-        type: "share_base_reward",
-        coins: 100,
-        amountCents: 0,
-        source: "reward",
-        note: `${body.platform || "unknown"} daily share reward`
-      });
-    }
-    const submission = {
-      id: newId("reward"),
-      operationId,
-      userId: user.id,
-      platform: body.platform || "unknown",
-      proofLink: body.proofLink || "",
-      screenshotBase64: body.screenshotBase64 || null,
-      status: "pending",
-      baseRewardCoins: baseRewardGranted ? 100 : 0,
-      maxReviewBonusCoins: 10000,
-      createdAt: new Date().toISOString()
-    };
-    store.rewardSubmissions[submission.id] = submission;
-    recordWalletOperation(store, {
-      id: operationId,
-      userId: user.id,
-      type: "share_submission",
-      coins: baseRewardGranted ? 100 : 0,
-      balanceAfter: user.coins,
-      note: submission.id
+    const publicItem = ({ id, operationId, platform, status, baseRewardCoins, reviewBonusCoins, reviewNote, verifiedLikes, createdAt, schedule }) => ({
+      id, operationId: /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operationId) ? operationId : null,
+      platform, status, baseRewardCoins: baseRewardCoins || 0, reviewBonusCoins, reviewNote,
+      verifiedLikes, createdAt, policyVersion: schedule?.version
     });
-    await saveStore(store);
-    return jsonResponse(res, 200, { user: userPublic(user), submission, duplicate: false });
+    const policy = (day = rewardDayKey()) => {
+      return { ...rewardSchedule, timeZone: rewardTimeZone,
+        baseClaimed: !!user.shareRewardDays[day],
+        activeToday: Object.values(store.rewardSubmissions).some(item =>
+          item.userId === user.id && item.rewardDay === day && item.status !== "rejected") };
+    };
+    if (req.method === "GET") {
+      await rewardReviewQueue;
+      const submissions = Object.values(store.rewardSubmissions).filter(item => item.userId === user.id)
+        .sort((a,b) => b.createdAt.localeCompare(a.createdAt)).slice(0,50).map(publicItem);
+      return jsonResponse(res,200,{user:userPublic(user),submissions,policy:policy()});
+    }
+    const operationId = walletOperationId(body);
+    const post = sharePost(body.proofLink);
+    if (!operationId || !post || post.platform !== body.platform)
+      return jsonResponse(res,400,{error:"invalid_post"});
+    if (body.policyVersion && body.policyVersion !== rewardSchedule.version)
+      return jsonResponse(res,409,{error:"policy_changed"});
+    const submit = rewardReviewQueue.then(async () => {
+      const all = Object.values(store.rewardSubmissions);
+      const existing = all.find(item => item.operationId === operationId);
+      if (existing || store.walletOperations[operationId]) {
+        if (existing?.userId !== user.id || (existing.postKey || postKey(existing)) !== post.key)
+          return {status:409,error:"operation_conflict"};
+        return {status:200,user:userPublic(user),submission:publicItem(existing),duplicate:true,policy:policy()};
+      }
+      const match = all.find(item => item.status !== "rejected" &&
+          (item.postKey === post.key || postKey(item) === post.key));
+      if (match) {
+        if (match.userId !== user.id) return {status:409,error:"duplicate_post"};
+        return {status:200,user:userPublic(user),submission:publicItem(match),duplicate:true,policy:policy()};
+      }
+      const now = new Date();
+      const day = rewardDayKey(now);
+      if (policy(day).activeToday) return {status:409,error:"daily_limit"};
+      const coins = user.shareRewardDays[day] ? 0 : rewardSchedule.baseCoins;
+      const submission = {
+        id:newId("reward"), operationId, userId:user.id, platform:post.platform,
+        proofLink:post.link, postKey:post.key, status:"pending", rewardDay:day,
+        baseRewardCoins:coins, schedule:rewardSchedule, createdAt:now.toISOString()
+      };
+      let transaction;
+      if (coins) {
+        user.coins += coins;
+        user.shareRewardDays[day] = true;
+        transaction = recordCoinTransaction(store, { userId:user.id, type:"share_base_reward",
+          coins, amountCents:0, source:"reward", note:submission.id });
+      }
+      store.rewardSubmissions[submission.id] = submission;
+      recordWalletOperation(store, {id:operationId,userId:user.id,type:"share_submission",coins,
+        balanceAfter:user.coins,note:submission.id});
+      try { await saveStore(store); }
+      catch (error) {
+        delete store.rewardSubmissions[submission.id];
+        delete store.walletOperations[operationId];
+        if (transaction) {
+          user.coins -= coins;
+          delete user.shareRewardDays[day];
+          delete store.coinTransactions[transaction.id];
+        }
+        throw error;
+      }
+      return {status:200,user:userPublic(user),submission:publicItem(submission),duplicate:false,policy:policy()};
+    });
+    rewardReviewQueue = submit.catch(() => {});
+    const {status,...payload} = await submit;
+    return jsonResponse(res,status,payload);
   }
 
   const reviewMatch = url.pathname.match(/^\/v1\/rewards\/([^/]+)\/review$/);
@@ -2542,23 +2572,27 @@ async function route(req, res) {
     if (!["approved", "rejected"].includes(body.status)) {
       return jsonResponse(res, 400, { error: "请选择通过或拒绝" });
     }
-    const bonus = Number(body.bonusCoins ?? 0);
-    if (!Number.isSafeInteger(bonus) || bonus < 0 || bonus > 10000
-        || (body.status === "rejected" && bonus !== 0)) {
-      return jsonResponse(res, 400, { error: "额外奖励必须是 0 至 10000 的整数，拒绝时为 0" });
-    }
+    const award = reviewAward(submission,body);
+    if (award.error) return jsonResponse(res,400,{error:award.error});
+    const {bonus,...evidence} = award;
     const note = String(body.note || "").trim();
     if (note.length > 1000) return jsonResponse(res, 400, { error: "审核备注最多 1000 字" });
     const review = rewardReviewQueue.then(async () => {
       const user = store.users[submission.userId];
       if (!user) return { status: 409, error: "用户记录不存在，无法审核" };
       if (submission.status !== "pending") {
-        if (submission.status === body.status && Number(submission.reviewBonusCoins || 0) === bonus) {
+        if (submission.status === body.status && Number(submission.reviewBonusCoins || 0) === bonus &&
+            submission.verifiedLikes === award.verifiedLikes && submission.verifiedPostKey === award.verifiedPostKey) {
           return { status: 200, user: userPublic(user), submission, duplicate: true };
         }
         return { status: 409, error: "此申请已审核，请刷新查看结果" };
       }
+      if (award.verifiedPostKey && Object.values(store.rewardSubmissions).some(item =>
+          item !== submission && item.status === "approved" && postKey(item) === award.verifiedPostKey)) {
+        return {status:409,error:"同一作品已经通过审核，不能重复发奖"};
+      }
       const before = { ...submission };
+      Object.assign(submission,evidence);
       let transaction;
       submission.status = body.status;
       submission.reviewBonusCoins = bonus;
@@ -2834,14 +2868,14 @@ async function route(req, res) {
       if (!submission) return jsonResponse(res, 404, { error: "申请不存在" });
       const user = store.users[submission.userId];
       res.setHeader("cache-control", "no-store");
-      return jsonResponse(res, 200, { submission, user: user ? userPublic(user) : null });
+      return jsonResponse(res, 200, { submission: {...submission,...proofSummary(submission)}, user: user ? userPublic(user) : null });
     }
 
     if (req.method === "GET" && url.pathname === "/v1/admin/reward-submissions") {
       const submissions = Object.values(store.rewardSubmissions)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       const rows = url.searchParams.get("summary") === "1"
-        ? submissions.map(({ screenshotBase64, ...item }) => ({ ...item, hasScreenshot: Boolean(screenshotBase64) }))
+        ? submissions.map(({ screenshotBase64, ...item }) => ({ ...item, ...proofSummary({...item,screenshotBase64}), hasScreenshot: Boolean(screenshotBase64) }))
         : submissions;
       res.setHeader("cache-control", "no-store");
       return jsonResponse(res, 200, { submissions: rows });

@@ -470,6 +470,9 @@
     #rewardDialog textarea { box-sizing:border-box; width:100%; min-height:90px; font:inherit; padding:12px; }
     #rewardDialog .reward-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:18px; }
     #rewardDialog input { max-width:160px; }
+    #rewardDialog #rewardDirect { width:100%; max-width:100%; box-sizing:border-box; }
+    #rewardDialog p { overflow-wrap:anywhere; }
+    #rewardDialog #postChecked { width:auto; min-height:auto; vertical-align:middle; }
     #rewardTable { overflow:auto; }
   </style>
   <script type="module" src="/admin-insights.mjs"></script>
@@ -601,7 +604,7 @@
           <div class="panel-head"><h2>分享奖励审核记录</h2>
             <label>审核状态 <select id="rewardStatus"><option value="pending">待审核</option><option value="all">全部</option><option value="approved">已通过</option><option value="rejected">已拒绝</option></select></label>
           </div>
-          <p class="sub" id="rewardFeedback" role="status" style="padding:0 20px">每日首次提交的 100 金币已自动发放；审核可追加奖励。</p>
+          <p class="sub" id="rewardFeedback" role="status" style="padding:0 20px">每日首次提交作品链接发 100 金币。按审核时公开点赞数补差，单条累计最高 100,000 金币。旧申请沿用原规则。</p>
           <div id="rewardTable"></div>
         </div>
       </section>
@@ -1295,7 +1298,10 @@
             <div class="kv">
               <div>用户 ID：<br><code title="${data.user.id}">${data.user.id}</code></div>
               <div>用户名称：<strong>${escapeHTML(data.user.displayName || "-")}</strong></div>
-              <div>设备 ID：<br><code title="${data.user.deviceId}">${data.user.deviceId}</code></div>
+              <div>初始设备标识：<br><code title="${escapeHTML(data.user.deviceId)}">${escapeHTML(data.user.deviceId)}</code></div>
+              <div>Apple 账号：<strong>${data.user.accountLinked ? "已绑定" : "未绑定"}</strong></div>
+              <div>钱包关联标识数：<strong>${data.user.installationCount ?? "—"}</strong> · 重装可能改变标识</div>
+              <div>最近 IP 相同的其他钱包：<strong>${data.user.otherWalletsAtLastIP ?? "—"}</strong> · 共享网络无法确认人数或手机数</div>
               <div>最近 IP：<br><code title="${escapeHTML(data.user.lastIPAddress || "")}">${escapeHTML(data.user.lastIPAddress || "-")}</code></div>
               <div>国家 / 地区：<strong>${escapeHTML([data.user.networkCountry, data.user.networkRegion, data.user.networkCity].filter(Boolean).join(" · ") || data.user.networkCountryCode || networkLabel(data.user))}</strong></div>
               <div>网络组织：<strong>${escapeHTML(data.user.networkOrganization || data.user.networkISP || "待解析")}</strong></div>
@@ -1464,9 +1470,15 @@
     document.body.append(rewardDialog);
     let rewardRows = [], rewardListVersion = '', rewardBusy = false, rewardDetailVersion = 0;
     const rewardLabels = { pending: '待审核', approved: '已通过', rejected: '已拒绝' };
-    function safeProofLink(value) {
-      try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) ? url.href : ''; }
-      catch { return ''; }
+    const proofLabels = {short:'短链 · 需核实跳转',post:'作品链接',invalid:'无效链接',mismatch:'平台不符',screenshot:'仅截图',missing:'无资料'};
+    function rewardInputs(item) {
+      if (!item.schedule) return '<label>旧版申请 · 通过后追加金币（0–10000） <input id="rewardBonus" type="number" min="0" max="10000" step="1" value="0"></label>';
+      return `<p>按审核时的公开赞数一次结算，非直播间模拟点赞。请核对作者和作品内容。</p>
+        ${item.proofType === 'short' ? '<label>跳转后的完整作品链接 <input type="url" id="rewardDirect" placeholder="https://…"></label><br>' : ''}
+        <label><input id="postChecked" type="checkbox"> 已核实公开可访问，属于申请人的 SquadLive 作品</label>
+        <p><label>平台公开点赞数 <input id="rewardLikes" type="number" min="0" step="1" placeholder="填写整数"></label></p>
+        <p id="awardPreview" role="status"></p>
+        <details><summary>查看点赞奖励档位</summary>${item.schedule.tiers.map(t=>Number(t.likes).toLocaleString()+' 赞起，共 '+Number(t.total).toLocaleString()+' 金币').join('<br>')}</details>`;
     }
     document.getElementById('rewardStatus').onchange = () => renderRewards(true);
     function renderRewards(force = false) {
@@ -1481,7 +1493,7 @@
           <td>${escapeHTML(item.userId)}</td><td>${escapeHTML(item.platform)}</td>
           <td>${escapeHTML(rewardLabels[item.status] || item.status)}</td>
           <td>${Number(item.baseRewardCoins || 0)}</td><td>${Number(item.reviewBonusCoins || 0)}</td>
-          <td>${item.hasScreenshot ? '截图 ' : ''}${item.proofLink ? '帖子链接' : item.hasScreenshot ? '' : '未附资料'}</td>
+          <td>${proofLabels[item.proofType] || '旧版资料'}${item.verifiedLikes != null ? ' · '+Number(item.verifiedLikes).toLocaleString()+' 赞' : ''}</td>
           <td>${time(item.createdAt)}</td>
           <td><button class="ghost" data-reward-id="${escapeHTML(item.id)}">${item.status === 'pending' ? '查看并审核' : '查看详情'}</button></td>
         </tr>`), '当前筛选下没有申请');
@@ -1503,14 +1515,14 @@
       try {
         const { submission: item, user } = await api('/v1/admin/reward-submissions/' + encodeURIComponent(id));
         if (version !== rewardDetailVersion || !rewardDialog.open) return;
-        const link = safeProofLink(item.proofLink);
+        const link = item.reviewLink;
         rewardDialog.innerHTML = `<header><h2>分享申请详情</h2><form method="dialog"><button>关闭</button></form></header>
-          <dl>${[['申请 ID',item.id],['用户 ID',item.userId],['平台',item.platform],['状态',rewardLabels[item.status] || item.status],['提交时间',time(item.createdAt)],['已发基础金币',item.baseRewardCoins || 0],['审核额外金币',item.reviewBonusCoins || 0],['用户当前金币',user?.coins ?? '用户不存在'],['审核时间',item.reviewedAt ? time(item.reviewedAt) : '待审核'],['审核备注',item.reviewNote || '无']].map(([label,value]) => `<dt>${label}</dt><dd>${escapeHTML(value)}</dd>`).join('')}</dl>
+          <dl>${[['申请 ID',item.id],['用户 ID',item.userId],['平台',item.platform],['状态',rewardLabels[item.status] || item.status],['提交时间',time(item.createdAt)],['已发基础金币',item.baseRewardCoins || 0],['审核额外金币',item.reviewBonusCoins || 0],['已核实点赞数',item.verifiedLikes ?? '未记录'],['核实作品',item.verifiedPostLink || '—'],['用户当前金币',user?.coins ?? '用户不存在'],['审核时间',item.reviewedAt ? time(item.reviewedAt) : '待审核'],['审核备注',item.reviewNote || '无']].map(([label,value]) => `<dt>${label}</dt><dd>${escapeHTML(value)}</dd>`).join('')}</dl>
           <h3>用户提交的资料</h3>
-          <p>${link ? `<a href="${escapeHTML(link)}" target="_blank" rel="noopener noreferrer">打开分享帖子</a>` : item.proofLink ? '链接格式无法打开' : '未提交帖子链接'}</p>
+          <p>${link ? `<a href="${escapeHTML(link)}" target="_blank" rel="noopener noreferrer">打开分享帖子</a> · ${escapeHTML(link)}` : item.proofLink ? '链接格式无法打开' : '未提交帖子链接'}</p>
           <div id="rewardProof"></div>
-          ${item.status === 'pending' ? `<label>通过后追加金币（0–10000） <input id="rewardBonus" type="number" min="0" max="10000" step="1" value="0"></label>
-          <p><label for="rewardNote">审核备注</label></p><textarea id="rewardNote" maxlength="1000" placeholder="填写审核依据或拒绝原因"></textarea>
+          ${item.status === 'pending' ? `${rewardInputs(item)}
+          <p><label for="rewardNote">审核备注</label></p><textarea id="rewardNote" maxlength="1000" placeholder="用户可见，请用英文填写拒绝原因或说明"></textarea>
           <div class="reward-actions"><button class="primary" data-review="approved">通过并保存</button><button class="danger" data-review="rejected">拒绝申请</button></div>` : ''}
           <p id="rewardReviewMessage" role="status"></p>`;
         const proof = document.getElementById('rewardProof');
@@ -1521,7 +1533,18 @@
           image.onerror = () => { proof.textContent = '截图读取失败，请根据帖子链接核对资料。'; };
           image.src = 'data:image/jpeg;base64,' + raw;
           proof.append(image);
-        } else proof.textContent = '未上传证明截图';
+        } else if (!item.schedule) proof.textContent = '未上传证明截图';
+        const likes = document.getElementById('rewardLikes');
+        if (likes) {
+          const preview = document.getElementById('awardPreview');
+          likes.oninput = () => {
+            const n = likes.valueAsNumber;
+            const tier = item.schedule.tiers.filter(t => t.likes <= n).at(-1);
+            preview.textContent = !Number.isSafeInteger(n) || !tier ? '待核实点赞数' :
+              `本次补发 ${(tier.total-item.schedule.baseCoins).toLocaleString()} 金币，含当日首笔奖励共 ${tier.total.toLocaleString()} 金币`;
+          };
+          likes.oninput();
+        }
         rewardDialog.querySelectorAll('[data-review]').forEach(button => {
           button.onclick = () => reviewReward(id, button.dataset.review);
         });
@@ -1534,18 +1557,27 @@
     }
     async function reviewReward(id, status) {
       if (rewardBusy) return;
-      const bonus = status === 'approved' ? Number(document.getElementById('rewardBonus').value) : 0;
+      const likes = document.getElementById('rewardLikes');
+      const bonus = !likes && status === 'approved' ? Number(document.getElementById('rewardBonus').value) : 0;
       const note = document.getElementById('rewardNote').value.trim();
       const message = document.getElementById('rewardReviewMessage');
+      const payload = {status,note};
+      if (likes && status === 'approved') {
+        payload.verifiedLikes = likes.valueAsNumber;
+        payload.postChecked = document.getElementById('postChecked').checked;
+        payload.directLink = document.getElementById('rewardDirect')?.value.trim();
+        if (!payload.postChecked || !Number.isSafeInteger(payload.verifiedLikes) || payload.verifiedLikes < 0 ||
+            payload.directLink === '') { message.textContent = '请核实作品、链接和点赞数'; return; }
+      } else if (!likes) payload.bonusCoins = bonus;
       if (!Number.isSafeInteger(bonus) || bonus < 0 || bonus > 10000) { message.textContent = '额外奖励请输入 0 至 10000 的整数'; return; }
       if (status === 'rejected' && !note) { message.textContent = '请填写拒绝原因'; return; }
       rewardBusy = true;
       rewardDialog.querySelectorAll('button,input,textarea').forEach(el => el.disabled = true);
       message.textContent = '正在保存审核结果…';
       try {
-        await apiPost('/v1/rewards/' + encodeURIComponent(id) + '/review', { status, bonusCoins: bonus, note });
+        const result = await apiPost('/v1/rewards/' + encodeURIComponent(id) + '/review', payload);
         document.getElementById('rewardFeedback').textContent = status === 'approved'
-          ? `已通过，额外发放 ${bonus} 金币。` : '已拒绝申请，原因已保存。';
+          ? `已通过，审核奖励 ${result.submission.reviewBonusCoins} 金币。${result.duplicate ? "本次未重复发放。" : ""}` : '已拒绝申请，原因已保存。';
         await openReward(id);
         await loadRewards();
       } catch (error) {
@@ -2104,6 +2136,8 @@
       service_error: "AI 服务异常", language_mismatch: "回复语言不匹配", throttled: "受回复频率限制",
       interrupted: "互动被中断", no_result: "尚无结果记录", speech_unavailable: "语音识别不可用",
       speech_reconnecting: "语音识别重连",
+      speech_reply_match: "已过滤 · 疑似复述 AI 回复", speech_fragment: "已过滤 · 未完整短句",
+      speech_duplicate: "已过滤 · 短时重复语音",
       comments: "弹幕设置", gifts: "礼物设置", audience_prompt: "让观众参与",
       language: "切换语言", conversation: "普通对话", voice: "语音", text: "文字",
       interaction_diagnostic: "语音诊断", interaction_input: "用户输入", interaction_outcome: "输入结果"

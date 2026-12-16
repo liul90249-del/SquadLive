@@ -32,6 +32,7 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     if (!body.messages[0].content.includes('profile nickname is "River"')) throw Error('Missing profile nickname');
     const last = body.messages.at(-1).content;
     const text = typeof last === 'string' ? last : last[0].text;
+    if (text === 'What is your favorite movie?') await new Promise(resolve => setTimeout(resolve, 100));
     if (text === 'First question after opening') {
       if (last[1]?.image_url?.url !== 'data:image/jpeg;base64,/9j/2Q==') throw Error('Missing authenticated JPEG');
     } else if (typeof last !== 'string') throw Error('Unexpected image on text-only request');
@@ -154,9 +155,13 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     assert.equal(charges[0].coins, -10);
     assert.equal(charges[0].note, 'AI reply unlock');
     assert.equal(paidStore.users[wallet.id].coins, 290);
-    const automatic = { roundId: randomUUID(), automaticCoinPrice: 10 };
-    for (let retry = 0; retry < 2; retry++) {
-      const result = await send(automatic);
+    const voiceTurns = JSON.parse(process.env.SQUADLIVE_TEST_VOICE_TURNS ?? '["What is your favorite movie?"]');
+    assert.deepEqual(voiceTurns, ['What is your favorite movie?']);
+    const automatic = { roundId: randomUUID(), text: voiceTurns[0], automaticCoinPrice: 10 };
+    const concurrent = await Promise.all([send(automatic), send(automatic)]);
+    for (const result of [...concurrent, await send(automatic)]) {
+      assert.equal(result.status, 200);
+      assert.equal(result.data.answer, 'Hello, welcome back!');
       assert.equal(result.data.chargedCoins, 10);
       assert.equal(result.data.coinBalance, 280);
     }
@@ -175,6 +180,13 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     assert.deepEqual(items.entries.map(({kind, coins, balanceAfter}) => [kind, coins, balanceAfter]), [
       ['ai_reply', 10, 280], ['ai_reply', 10, 290], ['other', 15, undefined]
     ]);
+    const finalStore = JSON.parse(await readFile(join(directory, 'store.json'), 'utf8'));
+    const paidTurns = Object.values(finalStore.aiConversations).filter(turn =>
+      turn.userId === wallet.id && turn.userText === automatic.text);
+    assert.equal(paidTurns.length, 1);
+    if (process.env.SQUADLIVE_TEST_VOICE_TURNS) {
+      console.log('Swift voice filter → 1 question → 2 concurrent requests + 1 retry → 1 reply, 1 debit (290 → 280)');
+    }
   } finally {
     child.kill('SIGTERM'); await once(child, 'exit'); await rm(directory, { recursive: true, force: true });
   }

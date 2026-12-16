@@ -104,6 +104,45 @@ test("concurrent requests cannot double-use an allowance", async () => {
   assert.equal(x.attempts(), 1);
 });
 
+test("overlapping retries share one result, one allowance or one debit", async () => {
+  for (const paid of [false, true]) {
+    const x = fixture({ coins: 10 });
+    if (paid) for (let i = 1; i <= 5; i++) await x.call(i);
+    const before = x.attempts();
+    const auto = { automaticCoinPrice: 10 };
+    let finish;
+    x.provider(() => new Promise(resolve => { finish = resolve; }));
+    const original = x.call(6, auto);
+    const retry = x.call(6, auto);
+    assert.throws(() => x.call(6, { ...auto, text: "Different message" }), { status: 409 });
+    assert.throws(() => x.call(6, { ...auto, listener: { name: "Ivy" } }), { status: 409 });
+    assert.throws(() => x.call(7, auto), { status: 503 });
+    finish(generated);
+    const result = await original;
+    assert.deepEqual(await retry, result);
+    assert.deepEqual(await x.call(6, auto), result);
+    assert.equal(x.attempts(), before + 1);
+    assert.equal(result.remainingRounds, paid ? 0 : 4);
+    assert.equal(result.chargedCoins, paid ? 10 : 0);
+    assert.equal(result.coinBalance, paid ? 0 : 10);
+    assert.equal(Object.keys(x.store.walletOperations).length, paid ? 1 : 0);
+  }
+});
+
+test("a failed shared request releases the round for a later retry without a debit", async () => {
+  const x = fixture({ coins: 10 });
+  for (let i = 1; i <= 5; i++) await x.call(i);
+  const auto = { automaticCoinPrice: 10 };
+  x.provider(async () => { throw new Error("provider offline"); });
+  const failures = await Promise.allSettled([x.call(6, auto), x.call(6, auto)]);
+  assert.ok(failures.every(r => r.status === "rejected" && r.reason.message === "provider offline"));
+  assert.equal(x.user.coins, 10);
+  assert.equal(x.attempts(), 6);
+  x.provider(async () => generated);
+  assert.equal((await x.call(6, auto)).coinBalance, 0);
+  assert.equal(Object.keys(x.store.walletOperations).length, 1);
+});
+
 test("automatic spend uses allowance first, honors the agreed price, and only charges for delivered replies", async () => {
   const x = fixture({ coins: 10 });
   const auto = { automaticCoinPrice: liveAIRoundPolicy.coinPrice };

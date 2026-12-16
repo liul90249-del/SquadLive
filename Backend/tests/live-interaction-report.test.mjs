@@ -68,6 +68,9 @@ test("admin funnel links user input to feedback, excludes openers and separates 
     await post("ai_reply_displayed", { sessionId: silent });
     await post("live_started", { interactionVersion: 1, goal: "practice", environment: "debug", build: "42", appVersion: "1.10" });
     await post("interaction_diagnostic", { reason: "speech_reconnecting" });
+    for (const reason of ["speech_reply_match", "speech_duplicate", "speech_fragment"]) {
+      await post("interaction_diagnostic", { reason, transcript: "do not keep" });
+    }
     await post("interaction_input", { turnId: first, channel: "voice", intent: "comments" });
     await post("interaction_outcome", { turnId: first, reason: "fallback" });
     await post("interaction_input", { turnId: second, channel: "voice", intent: "comments", repeated: true });
@@ -105,10 +108,12 @@ test("admin funnel links user input to feedback, excludes openers and separates 
     assert.equal(report.distribution.twoToFour, 1);
     assert.deepEqual(report.channels, { voice: 2, text: 1 });
     assert.equal(report.byFirstChannel.voice.continued, 1);
-    assert.deepEqual(report.reasons, { fallback: 1, command: 1, quota_exhausted: 1, speech_reconnecting: 1 });
+    assert.deepEqual(report.reasons, { fallback: 1, command: 1, quota_exhausted: 1, speech_reconnecting: 1,
+      speech_reply_match: 1, speech_duplicate: 1, speech_fragment: 1 });
     assert.deepEqual(report.repeated, { comments: 1 });
     assert.deepEqual(report.suspectedUnmatched, { comments: 1 });
     const detail = await (await fetch(route + "&session=" + sessionId, options)).json();
+    assert.ok(!JSON.stringify(detail).includes("do not keep"));
     assert.deepEqual(detail.events.filter(event => event.type === "interaction_input").map(event => event.turn), [1, 2, 3]);
     const page = await (await fetch(api + "/admin")).text();
     assert.match(page, /data-section="interactions"/);

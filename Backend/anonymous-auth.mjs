@@ -4,12 +4,16 @@ const fail=(message,status=401)=>Object.assign(new Error(message),{status});
 export function createAnonymousAuth({getStore,saveStore,resolveWallet,account}) {
  const init=s=>{s.partnerAnonymousAccounts||={};s.partnerAnonymousCredentials||={};return s};
  return {
-  async session({credential,deviceId},req) {
+  async session({credential,deviceId,requireWalletMatch},req) {
    const s=init(await getStore());let user,token;
    if(credential!==undefined){
     if(typeof credential!=='string'||!/^anon_[A-Za-z0-9_-]{43}$/.test(credential))throw fail('Installation credential is invalid');
     user=s.partnerAnonymousAccounts[s.partnerAnonymousCredentials[hash(credential)]];
     if(!user||user.disabled)throw fail('Installation credential is unavailable');
+    // Never move an existing credential (or its receipts) between wallets.
+    // A client restoring an installation can request an explicit match.
+    if(requireWalletMatch===true && (typeof deviceId!=='string'||!s.users[user.walletUserId]||
+       s.userIdsByDevice?.[deviceId]!==user.walletUserId))throw fail('Wallet credential mismatch');
     token=credential;
    }else{
     if(typeof deviceId!=='string'||!/^[-a-f0-9]{36}$/i.test(deviceId))throw fail('Invalid installation',400);
@@ -20,7 +24,8 @@ export function createAnonymousAuth({getStore,saveStore,resolveWallet,account}) 
     s.partnerAnonymousAccounts[user.id]=user;s.partnerAnonymousCredentials[hash(token)]=user.id;
    }
    const result=await account(user);await saveStore(s);
-   return {token,account_token:result.account_token,expires_in:86400};
+   return {token,account_token:result.account_token,expires_in:86400,
+    ...(requireWalletMatch===true?{walletMatched:true}:{})};
   },
   async verify(req){
    const token=req.headers.get('authorization')?.replace(/^Bearer /,'');

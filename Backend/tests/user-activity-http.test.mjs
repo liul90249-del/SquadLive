@@ -84,6 +84,20 @@ test("live counts and wallet spending agree in the admin list and profile", { ti
     assert.equal(after.user.activity.yesterday.liveCount, 1);
     assert.equal(after.user.activity.yesterday.timedLiveCount, 1);
     assert.equal(after.user.activity.yesterday.averageLiveMs, 126_000);
+    // Two different wallet locators on the same network stay independent.
+    const first = (await (await call("/v1/wallet/balance", {deviceId})).json()).user;
+    const otherId = "20000000-0000-4000-8000-000000000002";
+    const second = (await (await call("/v1/wallet/balance", {deviceId:otherId})).json()).user;
+    assert.notEqual(first.id, second.id);
+    assert.equal(first.coins,285);
+    assert.equal(second.coins,300);
+    const repeat = (await (await call("/v1/wallet/balance", {deviceId:otherId})).json()).user;
+    assert.equal(repeat.id,second.id);
+    const otherProfile = await (await call("/v1/admin/users/"+second.id,null,admin)).json();
+    assert.equal(otherProfile.user.otherWalletsAtLastIP,1);
+    assert.equal(otherProfile.user.installationCount,1);
+    assert.equal(otherProfile.coinTransactions.filter(t=>t.type==="signup_bonus").length,1);
+    assert.equal(otherProfile.user.accountLinked,false);
 
   } finally {
     if (child.exitCode === null) {

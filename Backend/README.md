@@ -22,7 +22,8 @@ PORT=8787 DEEPSEEK_API_KEY=your_key ADMIN_TOKEN=change-this npm run dev
 - `POST /v1/storekit/coins/claim`
 - `POST /v1/storekit/subscriptions/claim`
 - `POST /v1/storekit/notifications`
-- `POST /v1/rewards/share-submissions`
+- `GET /v1/rewards/share-submissions` (authenticated policy and personal review history)
+- `POST /v1/rewards/share-submissions` (one public TikTok or Instagram post link)
 - `POST /v1/rewards/:submissionId/review`
 - `GET /v1/admin/settings`
 - `POST /v1/admin/settings`

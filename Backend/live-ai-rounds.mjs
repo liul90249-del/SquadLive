@@ -20,7 +20,7 @@ export function createLiveAIRounds({ complete, spend, save, isPremium, now = Dat
     return Math.max(0, allowance - Number(account.usage[day] || 0));
   }
 
-  async function resolve(store, user, body, id) {
+  async function resolve(store, user, body, id, signature) {
     const time = now();
     const day = dayKey(time);
     const earliestDay = dayKey(time - 7 * dayMs);
@@ -32,7 +32,6 @@ export function createLiveAIRounds({ complete, spend, save, isPremium, now = Dat
       accounts[user.id] = { usage: {}, rounds: {}, firstPracticeDay: previousPractice?.createdAt.slice(0, 10) ?? null };
     }
     const account = accounts[user.id];
-    const signature = createHash("sha256").update(JSON.stringify([body.text, body.listener?.name])).digest("hex");
     const operationId = `squadlive-ai:${user.id}:${id}`;
     for (const [key, entry] of Object.entries(account.rounds)) {
       if (entry.day < earliestDay) delete account.rounds[key];
@@ -101,9 +100,17 @@ export function createLiveAIRounds({ complete, spend, save, isPremium, now = Dat
         || typeof body.text !== "string" || !body.text.trim() || body.text.length > 4000) {
       throw failure(400, "Invalid AI reply request");
     }
-    if (inFlight.has(user.id)) throw failure(503, "An AI reply is already being processed");
-    const request = resolve(store, user, body, id);
-    inFlight.set(user.id, request);
-    return request.finally(() => inFlight.delete(user.id));
+    const signature = createHash("sha256").update(JSON.stringify([body.text, body.listener?.name])).digest("hex");
+    const active = inFlight.get(user.id);
+    if (active) {
+      if (active.id !== id) throw failure(503, "An AI reply is already being processed");
+      if (active.signature !== signature) throw failure(409, "Reply identifier belongs to another message");
+      // A transport retry can arrive while the original is generating or saving.
+      // Share that outcome without re-evaluating or changing its payment terms.
+      return active.request;
+    }
+    const request = resolve(store, user, body, id, signature).finally(() => inFlight.delete(user.id));
+    inFlight.set(user.id, { id, signature, request });
+    return request;
   };
 }

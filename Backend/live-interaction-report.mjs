@@ -4,7 +4,8 @@ const outcomes = new Set([
   "reply", "local_reply", "command", "confirmation_needed", "fallback", "quota_exhausted",
   "insufficient_coins", "service_error", "language_mismatch", "throttled", "interrupted"
 ]);
-const diagnostics = new Set(["speech_unavailable", "speech_reconnecting"]);
+const diagnostics = new Set(["speech_unavailable", "speech_reconnecting",
+  "speech_reply_match", "speech_fragment", "speech_duplicate"]);
 const intents = new Set(["comments", "gifts", "audience_prompt", "language", "conversation", "goal"]);
 
 export function interactionEvent(type, body) {
