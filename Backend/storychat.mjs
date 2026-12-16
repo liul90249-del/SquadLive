@@ -52,8 +52,9 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   const {chapter,character,text,tags,history}=b;
   const group=action==='turn'&&character==='ensemble';
   const banquet=action==='turn'&&!group&&chapter==='1'&&b.scene==='past'&&['lucas','dante','vivian'].includes(character);
+  const earlyGroup=group&&chapter==='1'&&b.scene==='past'&&b.dialogueVersion===2;
   const regular=Object.hasOwn(endings,chapter)&&(group||(!Object.hasOwn(b,'scene')&&['lucas','dante'].includes(character)));
-  if(!['turn','chat'].includes(action)||(!banquet&&!regular)
+  if(!['turn','chat'].includes(action)||(!banquet&&!regular&&!earlyGroup)
    ||(banquet&&(tags?.length!==0||Object.hasOwn(b,'target')))
    ||typeof text!=='string'||!text.trim()||text.length>1000
    ||!Array.isArray(history)||history.length>(group?12:6)||(!group&&history.length%2)||history.some(s=>typeof s!=='string'||s.length>1200)

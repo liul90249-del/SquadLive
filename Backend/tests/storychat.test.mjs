@@ -109,3 +109,25 @@ test('named dialogue follows knowledge, allows silence and preserves the existin
  assert.equal(calls.length,11);
  assert.equal(Object.values(await api.report())[0].attempts,11);
 });
+
+test('paused viewing opens only the alternate banquet without a fabricated ending',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-pause-'));
+ const calls=[];
+ const lines=[{speaker:'vivian',text:'I brought it.'},{speaker:'lucas',text:'Who gave it to you?'}];
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+   calls.push(messages);
+   return {source:'openai',content:JSON.stringify(lines)};
+ });
+ const b={chapter:'1',scene:'past',character:'ensemble',text:'Who brought this?',target:'vivian',tags:[],history:['旁An envelope arrives.'],dialogueVersion:2};
+ const turn=delta=>api.handle('turn',{...b,...delta},'preview');
+ for(const bad of [{scene:'6A'},{scene:'1'},{tags:['1-A']},{chapter:'2'},{dialogueVersion:undefined},{history:['private text']}]){
+   assert.equal((await turn(bad)).status,400);
+ }
+ assert.equal(calls.length,0);
+ for(let i=0;i<12;i++)assert.deepEqual((await turn({})).body.lines,lines);
+ assert.equal((await turn({})).status,429);
+ assert.equal(calls.length,12);
+ assert.doesNotMatch(calls[0][0].content,/undefined|exile|Godmother|reconciled|Earlier choices|Ending:/i);
+ assert.match(calls[0][0].content,/Alternate anniversary banquet/);
+ assert.equal(Object.values(await api.report())[0].attempts,12);
+});
