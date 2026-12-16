@@ -236,3 +236,26 @@ test('naming a speaker changes this group turn only and preserves attribution',a
  assert.equal((await turn({chapter:'6B',cue:'6B#0',target:'dante',history:[['Next?','L','D']]})).status,200);
  assert.equal(Object.values(await api.report())[0].attempts,5);
 });
+test('paused replies use the current caption, respect incomplete narration and separate private quotations',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-ground-'));
+ const prompts=[];
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+  prompts.push(messages);
+  const group=prompts.length===1;
+  return {source:'openai',content:JSON.stringify((group?['vivian','lucas','dante']:['vivian']).map(speaker=>({speaker,text:'Mirror '+speaker})))};
+ });
+ const b={chapter:'1',scene:'now',cue:'1#0',quote:'A pale face in the mirror,',character:'ensemble',
+  history:[],tags:[],text:'镜子里最显眼的是什么？',dialogueVersion:2};
+ assert.equal((await api.handle('turn',{...b,target:'vivian'},'ip')).status,200);
+ const quoted=b.quote+'\nEarlier in the group, vivian said: “Mirror vivian”';
+ assert.equal((await api.handle('turn',{...b,character:'vivian',quote:quoted,text:'What did you mean?'},'ip')).status,200);
+ assert.match(prompts[0][0].content,/one concrete detail/);
+ assert.match(prompts[0][0].content,/incomplete/);
+ assert.match(prompts[0][0].content,/previous speaker actually said/);
+ assert.match(prompts[0][0].content,/Chinese only/);
+ assert.match(prompts[1][0].content,/first person/);
+ assert.match(prompts[1][0].content,/English only/);
+ assert.equal(JSON.parse(prompts[1][1].content).quote,quoted);
+ assert.equal(prompts[1][2].content,'What did you mean?');
+ assert.equal(Object.values(await api.report())[0].attempts,2);
+});
