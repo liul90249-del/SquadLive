@@ -294,3 +294,20 @@ test('public solo reply is opt-in, addressed, and isolated from ensemble and pau
  assert.equal((await api.handle('turn',normal,'ip')).status,200);
  assert.match(calls.at(-1)[0].content,/Keep every reply on the current topic/);
 });
+
+test('current questions are distinct from historical dialogue and two addressed speakers can finish the turn',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-questions-'));
+ const text='薇薇安，你亲眼看见医生贴邮票了吗？但丁也请说说，邮戳让你怀疑什么？';
+ const history=['我信是谁送到桌上的？','薇我送来的。','但邮戳只盖到邮票上。'];
+ const lines=[{speaker:'vivian',text:'我没有亲眼看到。'},{speaker:'dante',text:'我怀疑有人换过邮票。'}];
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+  assert.deepEqual(messages.map(x=>x.role),['system','user','user']);
+  assert.match(messages[0].content,/exactly those two speakers/);
+  assert.equal(messages[0].content.includes(text),false);
+  assert.deepEqual(JSON.parse(messages[1].content).publicDialogue.map(x=>x[1]),history.map(x=>x.slice(1)));
+  assert.equal(messages[2].content,text);
+  return {source:'openai',content:JSON.stringify(lines)};
+ });
+ const result=await api.handle('turn',{chapter:'1',scene:'past',character:'ensemble',dialogueVersion:2,target:'vivian',text,history,tags:[]},'ip');
+ assert.deepEqual(result.body.lines,lines);
+});
