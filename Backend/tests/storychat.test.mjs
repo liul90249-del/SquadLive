@@ -207,3 +207,32 @@ test('paused episode chat keeps the selected cast, current captions and round hi
  assert.equal((await turn(group)).status,429);
  assert.doesNotMatch(await readFile(join(dir,'storychat','metrics.json'),'utf8'),/Private answer|knock|Was it you/);
 });
+test('naming a speaker changes this group turn only and preserves attribution',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'dv-lead-'));
+ const seen=[];
+ let order=['vivian','lucas','dante'];
+ const api=storyService(dir,undefined,undefined,async({messages})=>{
+  seen.push(messages);
+  return {source:'openai',content:JSON.stringify(order.map(speaker=>({speaker,text:'Reply from '+speaker})))};
+ });
+ const b={chapter:'1',scene:'now',cue:'1#0',quote:'The mirror',character:'ensemble',
+  history:[['First?','L','D','V']],tags:[],text:'Did you notice?',dialogueVersion:2};
+ const turn=patch=>api.handle('turn',{...b,...patch},'ip');
+ for(const patch of [{target:'all'},{target:'x'},{target:null},{target:['dante']},
+  {target:'vivian',chapter:'6B',cue:'6B#0',history:[]},
+  {target:'dante',character:'dante',history:[]},
+  {target:'dante',scene:'film',chapter:'2',cue:'L140.4',history:[]}])
+   assert.equal((await turn(patch)).status,400);
+ assert.equal(seen.length,0);
+ assert.deepEqual((await turn({target:'vivian'})).body.lines.map(x=>x.speaker),order);
+ assert.match(seen[0][0].content,/addressed vivian/);
+ assert.equal((await turn({target:'dante'})).status,502);
+ order=['dante','lucas','vivian'];
+ assert.equal((await turn({target:'dante'})).status,200);
+ order=['lucas','dante','vivian'];
+ assert.equal((await turn({})).status,200);
+ for(const m of seen)assert.deepEqual(JSON.parse(m[1].content).history,[{Evelyn:'First?',lucas:'L',dante:'D',vivian:'V'}]);
+ order=['dante','lucas'];
+ assert.equal((await turn({chapter:'6B',cue:'6B#0',target:'dante',history:[['Next?','L','D']]})).status,200);
+ assert.equal(Object.values(await api.report())[0].attempts,5);
+});
