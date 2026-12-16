@@ -145,11 +145,14 @@ test('film turns enforce cue, thread shape, cast order and shared budget',async(
  assert.equal(messages,undefined);
  assert.equal((await run()).status,200);
  assert.equal(JSON.parse(messages[1].content).history[0].lucas,'Private answer');
- const group={character:'ensemble',history:[]};
+ assert.match(messages[0].content,/English only/);
+ assert.equal(messages.at(-1).content,'Why?');
+ const group={character:'ensemble',history:[],text:'为什么？'};
  assert.equal((await run(group)).status,502);
  lines.push({speaker:'dante',text:'You pushed her.'});
  assert.equal((await run(group)).status,200);
  assert.doesNotMatch(JSON.stringify(messages),/Private answer/);
+ assert.match(messages[0].content,/Chinese only/);
  assert.equal((await run()).status,502);
  lines.reverse();
  assert.equal((await run(group)).status,502);
