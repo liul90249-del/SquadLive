@@ -1717,6 +1717,24 @@ async function route(req, res) {
     return res.end(data);
   }
 
+  if (req.method === "GET" || req.method === "HEAD") {
+    const page = new Map([
+      ["/darkvow", "darkvow.html"],
+      ["/darkvow/privacy", "darkvow-privacy.html"],
+      ["/darkvow/support", "darkvow-support.html"],
+      ["/darkvow/terms", "darkvow-terms.html"]
+    ]).get(url.pathname.replace(/\/$/, ""));
+    if (page) {
+      const html = await readFile(join(__dirname, page));
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8", "content-length": html.length,
+        "cache-control": "public, max-age=300", "referrer-policy": "no-referrer",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+      });
+      return res.end(req.method === "HEAD" ? undefined : html);
+    }
+  }
+
   const dailyMePages = new Map([
     ["/dailyme", "dailyme.html"],
     ["/dailyme/", "dailyme.html"],
