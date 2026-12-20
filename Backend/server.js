@@ -1633,11 +1633,20 @@ const liveAIRounds = createLiveAIRounds({
   }
 });
 
+import {storyWallet} from './story-wallet.mjs'
+const walletForDrama=storyWallet(dataDir)
 const drama=storyService(dataDir);
 async function route(req, res) {
   if (req.method === "OPTIONS") return jsonResponse(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if(req.method==='POST' && ['/v1/storychat/wallet','/v1/storychat/apple/sandbox','/v1/storychat/apple/production'].includes(url.pathname)){
+    const notice=!url.pathname.endsWith('/wallet')
+    if(!notice&&!allowWebReturnRequest(req,'storychat-wallet'))return jsonResponse(res,429,{error:'Slow down'})
+    const b=await readJSON(req,65536)
+    const reply=await walletForDrama(notice?{signedPayload:b?.signedPayload,environment:url.pathname.endsWith('/sandbox')?'Sandbox':'Production'}:b,notice)
+    return jsonResponse(res,reply.status,reply.body)
+  }
   if(req.method==='POST' && ['/v1/storychat/chat','/v1/storychat/events','/v1/storychat/turn'].includes(url.pathname)){
     const action=url.pathname.split('/').pop();
     if(!allowWebReturnRequest(req,'storychat-'+action))return jsonResponse(res,429,{error:'Slow down'});
