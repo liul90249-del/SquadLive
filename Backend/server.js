@@ -1634,12 +1634,20 @@ const liveAIRounds = createLiveAIRounds({
 });
 
 import {storyWallet} from './story-wallet.mjs'
-const walletForDrama=storyWallet(dataDir)
-const drama=storyService(dataDir);
+import {priorityPool} from './story-priority.mjs'
+const dramaPool=priorityPool()
+const walletForDrama=storyWallet(dataDir,undefined,undefined,dramaPool)
+const drama=storyService(dataDir,undefined,undefined,undefined,dramaPool);
 async function route(req, res) {
   if (req.method === "OPTIONS") return jsonResponse(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if (['GET','HEAD'].includes(req.method) && url.pathname==='/app-ads.txt' &&
+      url.hostname==='squadlive.onrender.com') {
+    const txt=await readFile(join(__dirname,'darkvow-app-ads.txt'))
+    res.writeHead(200,{'content-type':'text/plain; charset=utf-8','content-length':txt.length,'cache-control':'public, max-age=300'})
+    return res.end(req.method==='HEAD'?undefined:txt)
+  }
   if(req.method==='POST' && ['/v1/storychat/wallet','/v1/storychat/apple/sandbox','/v1/storychat/apple/production'].includes(url.pathname)){
     const notice=!url.pathname.endsWith('/wallet')
     if(!notice&&!allowWebReturnRequest(req,'storychat-wallet'))return jsonResponse(res,429,{error:'Slow down'})

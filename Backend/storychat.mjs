@@ -40,7 +40,7 @@ const events={
  "film_fail":["private","duo","now_private","now_group"]
 };
 const fail=(status,error)=>({status,body:{error}});
-export function storyService(directory,complete=requestDeepSeekCompletion,now=()=>new Date(),live=requestLiveCompletion){
+export function storyService(directory,complete=requestDeepSeekCompletion,now=()=>new Date(),live=requestLiveCompletion,pool=null){
  const dir=join(directory,'storychat'),file=join(dir,'metrics.json');
  let queue=Promise.resolve();
  function update(fn){
@@ -100,6 +100,12 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   const allowed=await update((r,day)=>{
    const key=createHash('sha256').update(day+'|'+ip).digest('hex');
    if(r.attempts>=60||r.limits[key]>=12)return false;
+   if(pool){
+    const priority=action==='turn'&&!context&&!group&&pool.accepts(b.priorityTicket);
+    const shared=r.attempts-(r.reserved||0);
+    if(!priority&&shared>=48)return false;
+    if(priority&&(r.reserved||0)<12)r.reserved=(r.reserved||0)+1;
+   }
    r.attempts++;r.limits[key]=(r.limits[key]||0)+1;return true;
   });
   if(!allowed)return fail(429,'daily demo limit');

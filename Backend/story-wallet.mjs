@@ -16,23 +16,25 @@ export function appleWalletProof(){
   if(![Environment.SANDBOX,Environment.PRODUCTION].includes(environment))throw Error()
   roots??=await Promise.all(['AppleIncRootCertificate','AppleRootCA-G2','AppleRootCA-G3'].map(n=>readFile(new URL('./certs/'+n+'.cer',import.meta.url))))
   const verifier=new SignedDataVerifier(roots,true,environment,bundle,appId)
+  let event, signedAt
   if(notification){
    const n=await verifier.verifyAndDecodeNotification(notification)
    if(n.notificationType==='TEST')return {test:true}
    if(!n.data?.signedTransactionInfo)return {skip:true}
+   event=n.notificationType; signedAt=n.signedDate
    receipt=n.data.signedTransactionInfo
   }
   const tx=receipt?await verifier.verifyAndDecodeTransaction(receipt):null
   const identity=notification?tx:await verifier.verifyAndDecodeAppTransaction(proof)
   if(!numeric(identity?.appTransactionId)||identity.bundleId!==bundle)throw Error()
   if(tx&&(tx.bundleId!==bundle||tx.environment!==environment||tx.appTransactionId!==identity.appTransactionId))throw Error()
-  return {owner:hash(bundle+'|'+environment+'|'+identity.appTransactionId),tx}
+  return {owner:hash(bundle+'|'+environment+'|'+identity.appTransactionId),tx,event,signedAt}
  }
 }
-export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now){
+export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now,pool=null){
  const root=join(dir,'darkvow-wallet-v1')
  let queue=Promise.resolve()
- async function commit(b,{owner,tx},notice){
+ async function commit(b,{owner,tx,event,signedAt},notice){
   const file=join(root,owner+'.json')
   let w
   try{w=JSON.parse(await readFile(file,'utf8'))}catch(e){
@@ -57,10 +59,18 @@ export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now){
     w.balance+=points
     dirty=true
    }
-   if(tx.revocationDate&&!o.revoked){
-    o.revoked=true
-    w.balance-=o.points
-    for(const reward of Object.values(w.rewards))if(reward.id===id)w.balance-=reward.amount
+   const reversal=notice&&event==='REFUND_REVERSED'&&Number.isSafeInteger(signedAt)
+   const stamp=notice?signedAt:tx.signedDate
+   const when=Number.isSafeInteger(stamp)?stamp:tx.revocationDate
+   if((reversal||tx.revocationDate)&&when>(o.refundStamp||0)){
+    const revoke=!reversal
+    if(!!o.revoked!==revoke){
+     let amount=o.points
+     for(const reward of Object.values(w.rewards))if(reward.id===id)amount+=reward.amount
+     w.balance+=revoke?-amount:amount
+    }
+    o.revoked=revoke
+    o.refundStamp=when
     dirty=true
    }
    if(tx.isUpgraded&&!o.upgraded){o.upgraded=true;dirty=true}
@@ -87,7 +97,10 @@ export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now){
    await writeFile(file+'.tmp',JSON.stringify(w),{mode:0o600,flush:true})
    await rename(file+'.tmp',file)
   }
-  return {status:200,body:notice?{ok:true}:{owner,balance:Math.max(0,w.balance),version:w.version,rewarded:!!w.rewards[today],plan:active?.[1].product??null,permanent:Object.values(w.orders).some(o=>o.product==='unlock_endings'&&!o.revoked)}}
+  const paid=pool&&!notice&&b.ticket==='v1'&&b.environment==='Production'&&w.balance>0&&
+    Object.values(w.orders).some(o=>!o.revoked&&(o.points>0||o.product==='unlock_endings'))
+  const access=paid?{priorityTicket:pool.issue()}:{}
+  return {status:200,body:notice?{ok:true}:{...access,owner,balance:Math.max(0,w.balance),version:w.version,rewarded:!!w.rewards[today],plan:active?.[1].product??null,permanent:Object.values(w.orders).some(o=>o.product==='unlock_endings'&&!o.revoked)}}
  }
  return async (b,notice=false)=>{
   if(!b||typeof b!=='object')return deny(400,'invalid request')
