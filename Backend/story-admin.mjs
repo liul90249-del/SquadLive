@@ -1,15 +1,15 @@
-import {todayStats,stamp,envName,total} from './story-today.mjs'
+import {walletHistory,visitState,retention,todayStats,stamp,envName,total} from './story-today.mjs'
 const $=id=>document.getElementById('dv'+id)
 const date=n=>n?new Date(n).toISOString().slice(0,16).replace('T',' '):'—'
 const product=k=>({pass_weekly:'周卡',pass_monthly:'月卡',pass_yearly:'年卡',unlock_endings:'永久结局'})[k]||k||'—'
 const names={story_start:'进入剧情',chapter_start:'章节开始',choice_view:'选择页',choice_select:'选择',ending_view:'结局',rewind:'回看',chapter_watch:'观看时长',chat_open:'打开对话',chat_send:'发言',chat_result:'回复',turn_complete:'完成对话',turn_fail:'对话失败',film_send:'剧情追问',film_result:'追问成功',film_fail:'追问失败',scene_start:'场景',paywall_view:'付费页',subtitle_change:'字幕切换',demo_unlock:'演示解锁'}
-const ids=['Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
+const ids=['Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
 let refreshTimer
 export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  clearTimeout(refreshTimer)
  const days=$('Days').value
  for(const id of ids) $(id).replaceChildren()
- $('Find').oninput=$('Installs').onclick=null
+ $('Segment').onchange=$('Behavior').onchange=$('Find').oninput=$('Installs').onclick=null
  $('Search').oninput=$('Env').onchange=$('List').onclick=null
  $('Status').textContent='正在读取短剧事件和账本…'
  const grid=(headers,rows)=>table(headers.split('|'),rows.map(row=>'<tr>'+row.map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>'))
@@ -37,7 +37,7 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  const {daily,chapters,details,people,failed,generatedAt,installs}=data
  const today=stamp(generatedAt),week=stamp(generatedAt-6*86400000)
  function paintToday(snapshot){
- const stats=todayStats(snapshot)
+ const stats=snapshot.stats??todayStats(snapshot)
  const generatedAt=snapshot.generatedAt, today=stamp(generatedAt)
  const group=xs=>xs.map(([label,value])=>metricCard(label,e(String(value)),null,label,'','')).join('')
  $('Clock').textContent=today+'（UTC） · 北京时间 08:00 换日 · 更新于 '+new Date(generatedAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间） · 剧情含测试流量 · 当前页可见时每 30 秒更新自建今日指标'
@@ -50,27 +50,42 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
   if(!current())return
   if(!document.hidden&&$('Head').getBoundingClientRect().bottom>0){
    try{
-    const fresh=await api('/v1/admin/products/storychat/operations?days=1')
+    const fresh=await api('/v1/admin/products/storychat/operations?days=1&summary=today')
     if(current())paintToday(fresh)
    }catch{if(current())$('Clock').textContent='自动刷新失败，保留上次结果，请手动刷新。'}
   }
   if(current())refreshTimer=setTimeout(tick,30000)
  }
  refreshTimer=setTimeout(tick,30000)
+ const fields=items=>'<dl class="dv-fields">'+items.map(([key,value])=>'<div><dt>'+e(key)+'</dt><dd>'+e(value)+'</dd></div>').join('')+'</dl>'
+ const labels={lucas:'卢卡斯',dante:'但丁',vivian:'薇薇安',private:'单聊',duo:'双人',now_private:'此刻私聊',now_group:'此刻群聊',cloud:'云端',past:'往事',sequel:'后续',ending:'结局',coins:'点数',none:'—',s10:'10 秒',s30:'30 秒',s60:'60 秒','zh-Hans':'简体中文','zh-Hant':'繁体中文',en:'英语',es:'西班牙语',ja:'日语',ko:'韩语'}
+ const byDetail=m=>Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([k,v])=>(labels[k]||k)+' × '+v).join('、')||'未记录'
+ const select=(parent,el)=>{for(const b of parent.querySelectorAll('button'))b.setAttribute('aria-pressed',String(el===b))}
+ $('Retention').innerHTML=grid('回访日|可观察安装|回访安装|回访率',retention(installs,generatedAt))
  function showInstalls(){
   if(!current())return
   const q=$('Find').value.toLowerCase().trim()
-  const matches=installs.filter(u=>[u.id,u.build,u.chapter].some(v=>v.toLowerCase().includes(q)))
-  $('Installs').innerHTML=table(['安装编号','构建','最近章节','近 7 日进入','选择','互动事件','活跃天数','首次记录 UTC','最近活跃 UTC'],matches.map(u=>'<tr><td><button data-install="'+e(u.id)+'">'+e(u.id)+'</button></td>'+[u.build,u.chapter,u.week,u.choices,u.interactions,Object.keys(u.days).length,date(u.first),date(u.last)].map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>'),installs.length?'没有匹配的安装':'尚无新版安装记录。Build 88 仅上报匿名次数。')
+  const matches=installs.filter(u=>{
+   if(![u.id,u.build,u.chapter].some(v=>v.toLowerCase().includes(q)))return false
+   const c=u.counts
+   return {all:true,active:stamp(u.last)===today,return:Object.keys(u.days).length>1,lost:visitState(u,generatedAt).gap>=7,stuck:c.choice_view&&!u.choices,end:c.ending_view,send:u.interactions,failed:c.turn_fail||c.film_fail,paywall:c.paywall_view}[$('Behavior').value]
+  })
+  $('Installs').innerHTML=table(['安装编号','活跃状态','构建','最近章节','近 7 日进入','选择','主动发送','收到回复','活跃天数','首次记录 UTC','最近活跃 UTC'],matches.map(u=>'<tr><td><button data-install="'+e(u.id)+'">'+e(u.id)+'</button></td>'+[visitState(u,generatedAt).label,u.build,u.chapter,u.week,u.choices,u.interactions,u.counts.replies||0,Object.keys(u.days).length,date(u.first),date(u.last)].map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>'),installs.length?'没有匹配的安装':'尚无新版安装记录。Build 88 仅上报匿名次数。')
   $('Activity').replaceChildren()
   $('Installs').onclick=ev=>{
    const u=matches.find(x=>x.id===ev.target.closest('[data-install]')?.dataset.install)
    if(!u||!current())return
-   $('Activity').innerHTML='<h3>安装 '+e(u.id)+' · 最近 90 天</h3>'+grid('日期|进入|最高观看档位|选择路径（前 60 次）|互动事件|结局|最近活跃 UTC',Object.entries(u.days).reverse().map(([d,r])=>[d,r.opens,r.watch?r.watch+' 秒':'—',r.picks.join(' → ')||'—',r.chats,r.ends,date(r.last)]))
-   $('Activity').scrollIntoView({block:'nearest'})
+   const c=u.counts, r=visitState(u,generatedAt)
+   select($('Installs'),ev.target.closest('button'))
+   const profile=[['活跃状态',r.label],['构建号',u.build],['首次记录 UTC',date(u.first)],['最后活跃 UTC',date(u.last)],['近 7 / 30 日活跃天数',r.weekDays+' / '+r.monthDays],['最近章节',u.chapter],['进入次数',c.story_start||0],['回看次数',c.rewind||0],['选择页 / 选择', (c.choice_view||0)+' / '+u.choices],['结局展示',c.ending_view||0],['切换过的字幕',byDetail(u.languages)],['角色消息',byDetail(u.characters)],['私聊追问',c.privateAsks||0],['多人追问',c.groupAsks||0],['收到回复',c.replies||0],['对话失败',(c.film_fail||0)+(c.turn_fail||0)],['点数付费页',c.coinOffer||0],['结局付费页',c.endingOffer||0],...[1,3,7,30].map((n,i)=>['第 '+n+' 天',r.returns[i]])]
+   $('Activity').innerHTML='<h3>安装 '+e(u.id)+' · 最近 90 天</h3>'+fields(profile)+
+    '<h4>章节进度</h4>'+grid('章节|开始|最高观看档位|选择|追问|结局',Object.entries(u.chapters).map(([k,v])=>[k,v.visits,v.watch?v.watch+' 秒':'—',v.choices,v.asks,v.ends]))+
+    '<h4>最近 30 条行为 · 按服务器接收顺序</h4>'+grid('时间 UTC|章节|行为|明细',u.recent.slice().reverse().map(([ms,k,n,v])=>[new Date(ms).toISOString().slice(0,19).replace('T',' '),k,names[n]||n,labels[v]||v]))+
+    '<details><summary>每日行为与选择路径</summary>'+grid('日期|进入|最高观看档位|选择路径（前 60 次）|主动发送|回复|失败|结局|最近活跃 UTC',Object.entries(u.days).reverse().map(([d,r])=>[d,r.opens,r.watch?r.watch+' 秒':'—',r.picks.join(' → ')||'—',r.chats,r.replies||0,r.failures||0,r.ends,date(r.last)]))+'</details>'
+   $('Activity').scrollIntoView({block:'start'})
   }
  }
- $('Find').oninput=showInstalls
+ $('Behavior').onchange=$('Find').oninput=showInstalls
  showInstalls()
  $('Status').textContent='按 UTC 汇总已同意用户的事件次数，含测试流量，不按用户去重。云端请求含尝试。更新于 '+date(Date.now())+' UTC'
  const v=(r,k)=>r[k]||0
@@ -79,26 +94,33 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  $('Daily').innerHTML=grid('日期|进入剧情|章节开始|10 秒|30 秒|60 秒|选择页|已选择|结局|云端请求|付费页',daily.map(r=>[r.date,...'story_start chapter_start s10 s30 s60 choice_view choice_select ending_view attempts paywall_view'.split(' ').map(k=>v(r,k))]))
  $('Chapters').innerHTML=grid('章节|开始|选择页|A|B|C|追问|追问失败|完成对话|结局',chapters.map(r=>[r.chapter,...'chapter_start choice_view A B C film_send film_fail turn_complete ending_view'.split(' ').map(k=>v(r,k))]))
  $('Events').innerHTML=grid('日期|章节|事件|分类|次数',details.map(r=>[r.date,r.chapter,names[r.name]||r.name,r.detail,r.n]))
- const sales=rows=>grid('购买 UTC|环境|钱包编号|订单编号|商品|入账点数|期限 UTC|状态',rows.map(o=>[date(o.start),envName(o.env),o.user,o.id,product(o.product),o.points,date(o.end),o.state]))
+ const sales=rows=>grid('购买 UTC|环境|钱包编号|订单编号|商品|原始入点|期限 UTC|状态|撤销记录 UTC',rows.map(o=>[date(o.start),envName(o.env),o.user,o.id,product(o.product),o.points,date(o.end),o.state,date(o.revokedAt)]))
+ const histories=new Map(people.map(p=>[p.id,walletHistory(p,generatedAt)]))
  function show(){
   if(!current())return
   const q=$('Search').value.trim().toLowerCase()
-  const rows=people.filter(p=>($('Env').value==='All'||p.env===$('Env').value)&&(!q||p.id.includes(q)||p.orders.some(o=>o.id.includes(q))))
+  const rows=people.filter(p=>($('Env').value==='All'||p.env===$('Env').value)&&(!q||p.id.includes(q)||p.orders.some(o=>o.id.includes(q)))).filter(p=>{
+   const h=histories.get(p.id)
+   return {all:true,vip:p.plan,past:h.stage==='曾订阅',repeat:h.valid>1,revoked:h.refunds,unused:!p.orders.length,spent:h.spent30,check:!h.matches}[$('Segment').value]
+  })
   const orders=rows.flatMap(p=>p.orders.map(o=>({...o,env:p.env,user:p.id}))).sort((a,b)=>b.start-a.start)
   $('Scope').textContent=['Production','Sandbox','Unknown'].map((env,i)=>['正式','沙盒','历史待确认'][i]+' '+people.filter(r=>r.env===env).length).join(' · ')+'。仅含 Apple 已验证钱包，非安装人数。编号已脱敏，无法对应匿名观看轨迹。'+(failed?'读取失败 '+failed+' 份，结果不完整。':'')
   $('Totals').innerHTML=metricCard('钱包',rows.length,rows.filter(p=>p.plan).length,'仅当前筛选范围内的验证钱包','总数','有效订阅')+
    metricCard('交易',orders.length,orders.filter(o=>o.state==='已撤销').length,'包含已结束的历史交易','总数','已撤销')+
    metricCard('点数',rows.reduce((a,p)=>a+Math.max(0,p.balance),0),sum(rows,'spent'),'账本余额与累计扣点','可用','累计消耗')
-  $('List').innerHTML=table(['钱包编号 · 查看详情','环境','可用点数','今日扣点','近 7 日扣点','累计消耗','最近扣点 UTC','会员','到期 UTC','永久结局','交易'],rows.map(p=>'<tr><td><button type="button" data-wallet="'+e(p.id)+'">'+e(p.id)+'</button></td>'+[envName(p.env),Math.max(0,p.balance),p.spentDaily[today]||0,total(Object.entries(p.spentDaily),([d,n])=>d>=week?n:0),p.spent,date(p.lastSpend),product(p.plan),date(p.expires),p.permanent?'是':'否',p.orders.length].map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>'))
+  $('List').innerHTML=table(['钱包编号 · 查看详情','环境','状态','最近账务 UTC','可用点数','今日扣点','近 7 日扣点','累计消耗','最近扣点 UTC','会员','到期 UTC','永久结局','交易'],rows.map(p=>'<tr><td><button type="button" data-wallet="'+e(p.id)+'">'+e(p.id)+'</button></td>'+[envName(p.env),histories.get(p.id).stage,date(histories.get(p.id).last),Math.max(0,p.balance),p.spentDaily[today]||0,total(Object.entries(p.spentDaily),([d,n])=>d>=week?n:0),p.spent,date(p.lastSpend),product(p.plan),date(p.expires),p.permanent?'是':'否',p.orders.length].map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>'))
   $('Sales').innerHTML=sales(orders)
   $('Person').replaceChildren()
   $('List').onclick=ev=>{
    const p=rows.find(x=>x.id===ev.target.closest('[data-wallet]')?.dataset.wallet)
    if(!p||!current())return
-   $('Person').innerHTML='<h3>钱包 '+e(p.id)+' · 账面余额 '+e(p.balance)+'</h3><h4>交易记录</h4>'+sales(p.orders.map(o=>({...o,env:p.env,user:p.id})))+'<h4>每日扣点</h4>'+grid('消耗日期 UTC|扣点数',Object.entries(p.spentDaily||{}).sort().reverse())+'<h4>每日奖励</h4>'+grid('每日奖励 UTC|原始赠点|关联订单',p.rewards.map(r=>[date(r.day).slice(0,10),r.points,r.order]))
-   $('Person').scrollIntoView({block:'nearest'})
+   const h=histories.get(p.id)
+   select($('List'),ev.target.closest('button'))
+   const profile=[['环境',envName(p.env)],['客户状态',h.stage],['会员',product(p.plan)],['会籍到期 UTC',date(p.expires)],['永久结局',p.permanent?'已解锁':'未解锁'],['首笔交易 UTC',date(h.first)],['最近交易 UTC',date(h.recent)],['最近扣点 UTC',date(p.lastSpend)],['未撤销交易',h.valid],['订阅交易（含续期）',h.passes],['点数包订单',h.packs],['撤销订单',h.refunds],['美区估算 USD',h.lifetime],['订单净入点',h.credit],['奖励净入点',h.reward],['撤销收回点数',h.reversed],['近 30 天消耗',h.spent30],['累计消耗天数',h.spendDays],['累计消耗',p.spent],['账面余额',p.balance],['可用余额',Math.max(0,p.balance)],['账本核对',h.matches?'相符':'需复核']]
+   $('Person').innerHTML='<h3>钱包 '+e(p.id)+'</h3>'+fields(profile)+'<p class="sub">核对公式为初始 3 点加未撤销订单与奖励，再减累计消耗。仅正式账本估算美区金额。首笔交易时间与注册时间不同。</p><h4>交易记录</h4>'+sales(p.orders.map(o=>({...o,env:p.env,user:p.id})))+'<h4>每日扣点</h4>'+grid('消耗日期 UTC|扣点数',Object.entries(p.spentDaily||{}).sort().reverse())+'<h4>每日奖励</h4>'+grid('每日奖励 UTC|原始赠点|关联订单',p.rewards.map(r=>[date(r.day).slice(0,10),r.points,r.order]))
+   $('Person').scrollIntoView({block:'start'})
   }
  }
- $('Search').oninput=$('Env').onchange=show
+ $('Segment').onchange=$('Search').oninput=$('Env').onchange=show
  show()
 }

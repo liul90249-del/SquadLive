@@ -456,6 +456,17 @@
     #sandbusUsers table { min-width: 1320px; }
     #sandbusUsers td:last-child, #sandbusUsers button { white-space: nowrap; }
     #sandbusUsers td:last-child { min-width: 180px; }
+    #section-storychat .panel {padding:18px;scroll-margin-top:16px}
+    #section-storychat .table-scroll {overflow:auto}
+    #section-storychat .dv-filters {display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}
+    #section-storychat .dv-filters label {display:grid;gap:6px;font-size:13px}
+    #section-storychat .dv-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(154px,1fr));gap:10px;margin:12px 0 20px}
+    #section-storychat .dv-fields div {padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+    #section-storychat .dv-fields dt {font-size:12px;color:var(--muted)}
+    #section-storychat .dv-fields dd {font-size:16px;margin:8px 0 0;overflow-wrap:anywhere;font-weight:600}
+    #section-storychat summary {cursor:pointer;font-weight:600;padding:12px 0}
+    #section-storychat [aria-pressed=true] {outline:2px solid currentColor;outline-offset:-3px}
+    #section-storychat :is(#dvPerson,#dvActivity) {scroll-margin-top:20px}
   </style>
   <link rel="stylesheet" href="/admin-appearance.css">
   <style>#section-sandbus [hidden] { display: none; }</style>
@@ -794,14 +805,20 @@
         </div>
         <div class="panel" id="dvUsers"><h2>用户列表</h2>
           <h3>钱包用户 · Apple 验证</h3>
+          <div class="dv-filters"><label>用户分组 <select id="dvSegment"><option value="all">全部钱包</option><option value="vip">会员有效</option><option value="past">曾订阅</option><option value="repeat">多笔保留订单</option><option value="revoked">有撤销记录</option><option value="unused">无订单</option><option value="spent">近 30 天扣点</option><option value="check">对账异常</option></select></label>
           <label>账本环境 <select id="dvEnv"><option value="All" selected>全部环境</option><option value="Production">正式</option><option value="Sandbox">沙盒</option><option value="Unknown">历史待确认</option></select></label>
-          <label>搜索 <input type="search" id="dvSearch" placeholder="钱包编号或订单编号"></label>
+          <label>搜索 <input type="search" id="dvSearch" placeholder="钱包编号或订单编号"></label></div>
           <p class="sub" id="dvScope"></p><div class="cards" id="dvTotals"></div>
           <div class="table-scroll" id="dvList" style="max-height:480px;overflow:auto"></div>
           <div id="dvPerson" class="table-scroll"></div>
-          <h3>观看用户 · 按随机安装编号</h3>
+        </div>
+        <div class="panel" id="dvViewers"><h2>观看用户 · 按随机安装编号</h2>
+          <h3>首次记录后的回访</h3>
+          <p class="sub">按最近 90 天内首次记录分组，只统计观察日已完整结束的安装。回访为该日再次收到任一行为，不代表首次下载留存。</p>
+          <div class="table-scroll" id="dvRetention"></div>
           <p class="sub">仅列出新版同意统计的安装，按最近活跃排序。与钱包分开统计，不含聊天正文。点击编号查看每日行为。</p>
-          <label>查找安装 <input type="search" id="dvFind" placeholder="安装编号、构建号、章节"></label>
+          <div class="dv-filters"><label>行为分组 <select id="dvBehavior"><option value="all">全部安装</option><option value="active">今日活跃</option><option value="return">多日回访</option><option value="lost">至少 7 天未活跃</option><option value="stuck">看过选项未选择</option><option value="end">已看结局</option><option value="send">主动发言</option><option value="failed">发生对话失败</option><option value="paywall">看过付费页</option></select></label>
+          <label>查找安装 <input type="search" id="dvFind" placeholder="安装编号、构建号、章节"></label></div>
           <div class="table-scroll" id="dvInstalls" style="max-height:480px;overflow:auto"></div>
           <div class="table-scroll" id="dvActivity"></div></div>
         <div class="panel" id="dvOrders"><h2>订阅与订单 · 全部时间</h2><p class="sub">与用户列表共用环境和搜索条件。撤销及升级不计入有效权益，历史赠点按原始发放记录展示。</p><div class="table-scroll" id="dvSales" style="max-height:520px;overflow:auto"></div></div>

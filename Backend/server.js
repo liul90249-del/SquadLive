@@ -1,3 +1,4 @@
+import {todayStats} from './story-today.mjs'
 import {activityReport,expireInstalls} from './story-activity.mjs'
 import {wallets,summarize} from './story-operations.mjs'
 import {storyService} from "./storychat.mjs";
@@ -1687,7 +1688,9 @@ async function route(req, res) {
     }
     const generatedAt=Date.now()
     const [events,accounts,installs]=await Promise.all([drama.report(),wallets(dataDir,generatedAt),activityReport(dataDir,generatedAt)])
-    return jsonResponse(res,200,{...summarize(events,days,generatedAt),...accounts,generatedAt,installs})
+    const report={...summarize(events,days,generatedAt),...accounts,generatedAt,installs}
+    if(url.searchParams.get('summary')==='today')return jsonResponse(res,200,{generatedAt,stats:todayStats(report)})
+    return jsonResponse(res,200,report)
   }
   if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){
     if(!requireAdmin(req,res))return;

@@ -73,3 +73,50 @@ test('today excludes test, unknown and revoked sales and deduplicates pass payer
  assert.deepEqual(stats.business.map(x=>x[1]),[1,1,2,1,'$11.98',0,'$41.96',1,0,0])
  assert.equal(stats.readers[0][1],'—')
 })
+
+import {walletHistory,visitState,retention} from '../story-today.mjs'
+test('wallet profile reconciles refunds, rewards and spending; non-production never priced',()=>{
+ const t=Date.UTC(2026,11,21)
+ const wallet={env:'Production',balance:202,spent:1,lastSpend:t,spentDaily:{'2026-12-21':1},orders:[
+  {id:'1',start:t-1000,product:'pass_monthly',points:2400,state:'已撤销',revokedAt:t},
+  {id:'2',start:t,product:'points_200',points:200,state:'有效'}
+ ],rewards:[{day:t,order:'1',points:40}]}
+ const a=walletHistory(wallet,t)
+ assert.equal(a.matches,true)
+ assert.equal(a.reversed,2440)
+ assert.equal(a.reward,0)
+ assert.equal(a.valid,1)
+ assert.equal(a.lifetime,'$5.99')
+ assert.equal(a.first,t-1000)
+ for(const env of ['Sandbox','Unknown'])assert.equal(walletHistory({...wallet,env},t).lifetime,'—')
+ assert.equal(walletHistory({...wallet,balance:10},t).matches,false)
+})
+test('retention excludes partial UTC observation days and distinguishes not due from not returned',()=>{
+ const t=Date.UTC(2026,11,21,10),day=86400000
+ const u={first:t-7*day,last:t-6*day,days:{'2026-12-14':{},'2026-12-15':{}}}
+ const fresh={first:t,last:t,days:{'2026-12-21':{}}}
+ assert.deepEqual(visitState(u,t).returns,['已回访','未回访','观察中','未到期'])
+ assert.equal(visitState(u,t).weekDays,1)
+ const r=retention([u,fresh],t)
+ assert.deepEqual(r[0],['第 1 天',1,1,'100.0%'])
+ assert.deepEqual(r[2],['第 7 天',0,0,'—'])
+})
+test('one film question and its two response signals count one send and one answer',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'story-profile-'))
+ const t=Date.now(),service=storyService(dir,undefined,()=>new Date(t))
+ const send=async(name,detail)=>assert.equal((await service.handle('events',{installation:'177580cb-1996-4a0c-a500-60977cc80335',build:'89',name,chapter:'2',detail})).status,200)
+ for(let i=0;i<31;i++)await send('chapter_watch','s10')
+ await send('film_send','now_group')
+ await send('turn_complete','cloud')
+ await send('film_result','now_group')
+ await send('subtitle_change','ja')
+ await send('paywall_view','coins')
+ const [u]=await activityReport(dir,t)
+ assert.equal(u.recent.length,30)
+ assert.equal(u.counts.groupAsks,1)
+ assert.equal(u.interactions,1)
+ assert.equal(u.counts.replies,1)
+ assert.equal(u.languages.ja,1)
+ assert.equal(u.chapters['2'].watch,10)
+ assert.equal(u.counts.coinOffer,1)
+})

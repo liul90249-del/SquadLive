@@ -33,14 +33,39 @@ export async function activityReport(dir,t=Date.now()){
    let row
    try{row=JSON.parse(line)}catch{continue}
    const [ms,id,build,name,chapter,detail]=row
-   const u=users.get(id)??{id,first:ms,last:0,days:{},week:0,choices:0,interactions:0}
+   const u=users.get(id)??{id,first:ms,last:0,days:{},week:0,choices:0,interactions:0,counts:{},chapters:{},recent:[],languages:{},characters:{}}
    const r=u.days[d]??={opens:0,watch:0,picks:[],chats:0,ends:0,last:0}
+   u.first=Math.min(u.first,ms)
+   const c=u.chapters[chapter]??={watch:0,visits:0,choices:0,ends:0,asks:0}
+   u.counts[name]=(u.counts[name]||0)+1
+   if(name==='chapter_start')c.visits++
+   if(name==='chapter_watch')c.watch=Math.max(c.watch,Number(detail.slice(1)))
+   if(name==='choice_select')c.choices++
+   if(name==='ending_view')c.ends++
+   if(name==='film_send')c.asks++
+   if(name==='subtitle_change')u.languages[detail]=(u.languages[detail]||0)+1
+   if(name==='chat_send')u.characters[detail]=(u.characters[detail]||0)+1
+   if(name==='film_send'){
+    const k=['duo','now_group'].includes(detail)?'groupAsks':'privateAsks'
+    u.counts[k]=(u.counts[k]||0)+1
+   }
+   if(name==='paywall_view'){
+    const k=detail==='ending'?'endingOffer':'coinOffer'
+    u.counts[k]=(u.counts[k]||0)+1
+   }
+   u.recent.push([ms,chapter,name,detail])
+   if(u.recent.length>30)u.recent.shift()
    if(ms>=u.last){u.last=ms;u.build=build;u.chapter=chapter}
    r.last=Math.max(r.last,ms)
    if(name==='story_start'){r.opens++;if(d>=since)u.week++}
    if(name==='chapter_watch')r.watch=Math.max(r.watch,Number(detail.slice(1)))
    if(name==='choice_select'){u.choices++;if(r.picks.length<60)r.picks.push(chapter+'-'+detail)}
-   if(['chat_send','film_send','turn_complete'].includes(name)){u.interactions++;r.chats++}
+   // film_result is also accompanied by turn_complete/cloud. Count just the result.
+   if(name==='chat_send'||name==='film_send'){u.interactions++;r.chats++}
+   if(name==='film_result'||name==='chat_result'||(name==='turn_complete'&&detail!=='cloud')){
+    r.replies=(r.replies||0)+1;u.counts.replies=(u.counts.replies||0)+1
+   }
+   if(name==='film_fail'||name==='turn_fail')r.failures=(r.failures||0)+1
    if(name==='ending_view')r.ends++
    users.set(id,u)
   }
