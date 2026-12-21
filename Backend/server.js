@@ -1672,7 +1672,13 @@ async function route(req, res) {
     const days=Number(url.searchParams.get('days')||7)
     if(![1,7,30,90].includes(days))return jsonResponse(res,400,{error:'Invalid range'})
     if(url.pathname.endsWith('/analytics')){
-      const ga=await storyAnalytics(days).catch(()=>({status:'unavailable'}))
+      const ga=await storyAnalytics(days).catch(error=>{
+        const code=error.cause?.httpStatus
+        if(code!==403)return {status:'unavailable',code}
+        // Only show the read-only principal to signed-in admins. Never forward key material.
+        const email=JSON.parse(process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS || '{}').client_email
+        return {status:'forbidden',code,viewer:/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email)?email:undefined}
+      })
       return jsonResponse(res,200,ga)
     }
     const [events,accounts]=await Promise.all([drama.report(),wallets(dataDir)])

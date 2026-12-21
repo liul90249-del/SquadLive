@@ -42,9 +42,11 @@ export async function wallets(dir,now=Date.now()){
     })).sort((a,b)=>b.start-a.start)
     const active=orders.find(o=>o.state==='有效'&&o.product.startsWith('pass_'))
     const spends=Object.values(w.spent)
+    const spentDaily={}
+    for(const time of spends){const day=stamp(time);spentDaily[day]=(spentDaily[day]||0)+1}
     const rewards=Object.entries(w.rewards).map(([day,r])=>({day:Number(day)*86400000,points:r.amount,order:ref(name+':'+r.id)}))
     people.push({id:ref(name),env:['Sandbox','Production'].includes(w.environment)?w.environment:'Unknown',
-     balance:w.balance,spent:spends.length,lastSpend:spends.reduce((a,b)=>Math.max(a,b),0),
+     balance:w.balance,spentDaily,spent:spends.length,lastSpend:spends.reduce((a,b)=>Math.max(a,b),0),
      plan:active?.product,expires:active?.end,orders,rewards,
      permanent:orders.some(o=>o.product==='unlock_endings'&&o.state==='有效')})
    }catch{failed++}

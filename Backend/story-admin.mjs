@@ -16,7 +16,8 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
   if(!current())return
   const link='<a href="https://console.firebase.google.com/project/mafia-choice-dark-vow/analytics/app/ios:com.liul.storychat/streamview" target="_blank" rel="noopener">打开 Firebase 实时报告 ↗</a>'
   if(g?.status!=='ready'){
-   $('Google').innerHTML=link+'<p>GA4 报表未接通，请检查服务账号和媒体资源 570202695 的查看权限。自建统计独立运行。</p>';return
+   const reason=g?.status==='forbidden'?'Google 拒绝读取（403），请核对媒体资源 570202695 的查看权限及 Analytics Data API。':g?.status==='not_configured'?'尚未配置可用的 GA4 服务账号。':'Google 报表暂时不可用，请稍后刷新。'
+   $('Google').innerHTML=link+'<p>'+reason+' 自建统计独立运行。</p>'+(g?.viewer?'<p>服务账号 '+e(g.viewer)+'</p>':'');return
   }
   $('Google').innerHTML=link+'<p class="sub">'+e(g.timeZone)+' · 含测试流量，不与自建事件相加。'+(g.limited?'Google 已限制部分数据。':'')+'</p>'+
    grid('统计期|活跃用户|新增用户|会话',[[days+' 天',g.audience.activeUsers,g.audience.newUsers,g.audience.sessions],...g.daily.map(r=>[r.date,r.activeUsers,r.newUsers,r.sessions])])+
@@ -42,14 +43,16 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
   const rows=people.filter(p=>p.env===$('Env').value&&(!q||p.id.includes(q)||p.orders.some(o=>o.id.includes(q))))
   const orders=rows.flatMap(p=>p.orders.map(o=>({...o,user:p.id}))).sort((a,b)=>b.start-a.start)
   $('Scope').textContent=['Production','Sandbox','Unknown'].map((env,i)=>['正式','沙盒','历史待确认'][i]+' '+people.filter(r=>r.env===env).length).join(' · ')+'。仅含 Apple 已验证钱包，非安装人数。编号已脱敏，无法对应匿名观看轨迹。'+(failed?'读取失败 '+failed+' 份，结果不完整。':'')
-  $('Totals').innerHTML=cards([['钱包 / 有效订阅',rows.length,rows.filter(p=>p.plan).length],['交易 / 已撤销',orders.length,orders.filter(o=>o.state==='已撤销').length],['可用点数 / 已消耗',rows.reduce((a,p)=>a+Math.max(0,p.balance),0),sum(rows,'spent')]],'筛选结果','其中或累计')
+  $('Totals').innerHTML=metricCard('钱包',rows.length,rows.filter(p=>p.plan).length,'仅当前筛选范围内的验证钱包','总数','有效订阅')+
+   metricCard('交易',orders.length,orders.filter(o=>o.state==='已撤销').length,'包含已结束的历史交易','总数','已撤销')+
+   metricCard('点数',rows.reduce((a,p)=>a+Math.max(0,p.balance),0),sum(rows,'spent'),'账本余额与累计扣点','可用','累计消耗')
   $('List').innerHTML=table(['钱包编号 · 查看详情','可用点数','已消耗','最近扣点 UTC','会员','到期 UTC','永久结局','交易'],rows.map(p=>'<tr><td><button type="button" data-wallet="'+e(p.id)+'">'+e(p.id)+'</button></td>'+[Math.max(0,p.balance),p.spent,date(p.lastSpend),product(p.plan),date(p.expires),p.permanent?'是':'否',p.orders.length].map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>'))
   $('Sales').innerHTML=sales(orders)
   $('Person').replaceChildren()
   $('List').onclick=ev=>{
    const p=rows.find(x=>x.id===ev.target.closest('[data-wallet]')?.dataset.wallet)
    if(!p||!current())return
-   $('Person').innerHTML='<h3>钱包 '+e(p.id)+' · 账面余额 '+e(p.balance)+'</h3>'+sales(p.orders.map(o=>({...o,user:p.id})))+grid('每日奖励 UTC|原始赠点|关联订单',p.rewards.map(r=>[date(r.day).slice(0,10),r.points,r.order]))
+   $('Person').innerHTML='<h3>钱包 '+e(p.id)+' · 账面余额 '+e(p.balance)+'</h3>'+sales(p.orders.map(o=>({...o,user:p.id})))+grid('消耗日期 UTC|扣点数',Object.entries(p.spentDaily||{}).sort().reverse())+grid('每日奖励 UTC|原始赠点|关联订单',p.rewards.map(r=>[date(r.day).slice(0,10),r.points,r.order]))
    $('Person').scrollIntoView({block:'nearest'})
   }
  }
