@@ -52,13 +52,14 @@ const sandBusAnalytics = createSandBusAnalytics({
   propertyId: process.env.SANDBUS_GA_PROPERTY_ID,
   credentialsJson: process.env.SANDBUS_GA_CREDENTIALS,
 });
-import {storyAcquisition,usageRows} from './story-growth.mjs'
+import {alerts} from './story-insights.mjs'
+import {storyAcquisition,usageRows,estimate,economics} from './story-growth.mjs'
 const storyOptions = {
   propertyId:'570202695',
   credentialsJson:process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS
 }
 const storyAnalytics=createCatSwipeAnalytics(storyOptions)
-const acquisition=storyAcquisition(storyOptions)
+const acquisition=storyAcquisition(storyOptions),storyBusiness=economics(storyOptions)
 const catSwipeAnalytics = createCatSwipeAnalytics({
   propertyId: process.env.CATSWIPE_GA_PROPERTY_ID,
   credentialsJson: process.env.CATSWIPE_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS,
@@ -1687,13 +1688,22 @@ async function route(req, res) {
         const email=JSON.parse(process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS || '{}').client_email
         return {status:'forbidden',code,viewer:/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email)?email:undefined}
       })
-      if(ga.status==='ready')return jsonResponse(res,200,{...ga,growth:await acquisition(days).catch(()=>null)})
+      if(ga.status==='ready'){
+        const [growth,business]=await Promise.all([acquisition(days).catch(()=>null),storyBusiness(days).catch(()=>null)])
+        return jsonResponse(res,200,{...ga,growth,business})
+      }
       return jsonResponse(res,200,ga)
     }
     const generatedAt=Date.now()
     const [events,accounts,installs]=await Promise.all([drama.report(),wallets(dataDir,generatedAt),activityReport(dataDir,generatedAt)])
     const report={...summarize(events,days,generatedAt),...accounts,generatedAt,installs}
-    if(url.searchParams.get('summary')==='today')return jsonResponse(res,200,{generatedAt,stats:todayStats(report)})
+    for(const row of Object.values(events)){
+      const models=Object.entries(row.costs||{})
+      if(models.length&&models.every(([key,r])=>!r.missing&&estimate(key,r)!=null))
+        row.estimatedCost=models.reduce((sum,[key,r])=>sum+estimate(key,r),0)
+    }
+    report.alerts=alerts(report,events)
+    if(url.searchParams.get('summary')==='today')return jsonResponse(res,200,{generatedAt,stats:todayStats(report),alerts:report.alerts})
     report.usage=usageRows(events,report.daily.map(r=>r.date))
     return jsonResponse(res,200,report)
   }
@@ -1828,7 +1838,7 @@ async function route(req, res) {
     return res.end(html);
   }
 
-  if (req.method === "GET" && ["/story-today.mjs", "/story-admin.mjs", "/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
+  if (req.method === "GET" && ["/story-insights.mjs", "/story-today.mjs", "/story-admin.mjs", "/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
     const content = await readFile(join(__dirname, url.pathname.slice(1)), "utf8");
     res.writeHead(200, { "content-type": url.pathname.endsWith('.css')
       ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8" });

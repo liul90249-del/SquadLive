@@ -786,6 +786,8 @@
         <div class="panel" id="dvHead">
           <h2>今日 · 实时数据</h2>
           <p class="sub" id="dvClock"></p>
+          <div class="table-scroll" id="dvAlerts" role="status"></div>
+          <details><summary>查看预警规则</summary><p class="sub">账本读取失败或正式余额异常立即提示。昨日美区估算比前 7 天均值下降至少 50%（至少 3 天有订单，日均 ≥ $10），7 天订单至少 10 笔且撤销 ≥ 20%。今、昨日 AI 可估费用 ≥ $0.10 且达前 7 天至少 3 个有完整用量日均值的两倍，或存在未知模型、缺用量。剧情追问至少 10 次且失败 ≥ 20%。章节首次观看已满 24 小时的安装至少 20 个且完播率低于 40%。仅站内显示，按 UTC 计算。</p></details>
           <div id="dvAudience"></div>
           <h3>观看与互动 · 次数</h3><div class="cards" id="dvToday"></div>
           <h3>正式账本 · 今日交易与当前权益</h3>
@@ -805,12 +807,16 @@
         </div>
         <div class="panel" id="dvUsers"><h2>用户列表</h2>
           <h3>钱包用户 · Apple 验证</h3>
-          <div class="dv-filters"><label>用户分组 <select id="dvSegment"><option value="all">全部钱包</option><option value="vip">会员有效</option><option value="past">曾订阅</option><option value="repeat">多笔保留订单</option><option value="revoked">有撤销记录</option><option value="unused">无订单</option><option value="spent">近 30 天扣点</option><option value="check">对账异常</option></select></label>
+          <div class="dv-filters"><label>用户分组 <select id="dvSegment"><option value="all">全部钱包</option><option value="valuable">高价值正式钱包</option><option value="vip">会员有效</option><option value="past">曾订阅</option><option value="repeat">多笔保留订单</option><option value="revoked">有撤销记录</option><option value="unused">无订单</option><option value="spent">近 30 天扣点</option><option value="check">对账异常</option></select></label>
           <label>账本环境 <select id="dvEnv"><option value="All" selected>全部环境</option><option value="Production">正式</option><option value="Sandbox">沙盒</option><option value="Unknown">历史待确认</option></select></label>
           <label>搜索 <input type="search" id="dvSearch" placeholder="钱包编号或订单编号"></label></div>
           <p class="sub" id="dvScope"></p><div class="cards" id="dvTotals"></div>
           <div class="table-scroll" id="dvList" style="max-height:480px;overflow:auto"></div>
           <div id="dvPerson" class="table-scroll"></div>
+        </div>
+        <div class="panel table-scroll" id="dvInsights">
+          <h2>用户分层与经营</h2><div id="dvGroups"></div><div id="dvRevenue"></div><div id="dvEfficiency"></div>
+          <div id="dvPaths"></div>
         </div>
         <div class="panel table-scroll" id="dvGrowth"></div>
         <div class="panel" id="dvViewers"><h2>观看用户 · 按随机安装编号</h2>
@@ -818,7 +824,7 @@
           <p class="sub">按最近 90 天内首次记录分组，只统计观察日已完整结束的安装。回访为该日再次收到任一行为，不代表首次下载留存。</p>
           <div class="table-scroll" id="dvRetention"></div>
           <p class="sub">仅列出新版同意统计的安装，按最近活跃排序。与钱包分开统计，不含聊天正文。点击编号查看每日行为。</p>
-          <div class="dv-filters"><label>行为分组 <select id="dvBehavior"><option value="all">全部安装</option><option value="active">今日活跃</option><option value="return">多日回访</option><option value="lost">至少 7 天未活跃</option><option value="stuck">看过选项未选择</option><option value="end">已看结局</option><option value="send">主动发言</option><option value="failed">发生对话失败</option><option value="paid">观察到付费</option><option value="converted">广告后开通会员</option><option value="paywall">看过付费页</option></select></label>
+          <div class="dv-filters"><label>行为分组 <select id="dvBehavior"><option value="all">全部安装</option><option value="active">今日活跃</option><option value="return">多日回访</option><option value="lost">至少 7 天未活跃</option><option value="stuck">看过选项未选择</option><option value="end">已看结局</option><option value="send">主动发言</option><option value="failed">发生对话失败</option><option value="potential">潜在付费</option><option value="engaged">深度互动</option><option value="risk">流失风险</option><option value="dormant">沉默</option><option value="first">今日首次记录</option><option value="paid">观察到付费</option><option value="converted">广告后开通会员</option><option value="paywall">看过付费页</option></select></label>
           <label>查找安装 <input type="search" id="dvFind" placeholder="编号、版本、章节、型号、地区、语言"></label></div>
           <div class="table-scroll" id="dvInstalls" style="max-height:480px;overflow:auto"></div>
           <div class="table-scroll" id="dvActivity"></div></div>

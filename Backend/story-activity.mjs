@@ -67,7 +67,7 @@ export async function activityReport(dir,t=Date.now()){
     r.replies=(r.replies||0)+1;u.counts.replies=(u.counts.replies||0)+1
    }
    if(name==='film_fail'||name==='turn_fail')r.failures=(r.failures||0)+1
-   if(name==='ending_view')r.ends++
+   if(name==='ending_view'){r.ends++;u.lastEnding=ms}
    users.set(id,u)
   }
  }

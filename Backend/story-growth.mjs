@@ -28,8 +28,29 @@ export function addUsage(day,provider,model,usage){
 export function usageRows(events,dates){
  return dates.flatMap(d=>Object.entries(events[d]?.costs||{}).map(([key,r])=>{
   const open=key==='gpt-5.4-mini'
-  const value=(open?r.input*.75+r.cached*.075+r.output*4.5:r.input*.15+r.cached*.003+r.output*.6)/1e6
+  const value=estimate(key,r)
   const price=key==='other'||r.calls===r.missing?'—':'$'+value.toFixed(6)+(open?'':' – $'+(2*value).toFixed(6))
   return [d,key,r.calls,r.input,r.cached,r.output,r.missing,price]
  }))
+}
+
+export function estimate(key,r){
+ if(key==='other'||r.calls===r.missing)return null
+ return (key==='gpt-5.4-mini'?r.input*.75+r.cached*.075+r.output*4.5:r.input*.15+r.cached*.003+r.output*.6)/1e6
+}
+export function economics(options){
+ const {configured,query}=createAnalyticsDataClient(options)
+ return async days=>{
+  if(!configured)return null
+  const dates=[{startDate:days===1?'today':(days-1)+'daysAgo',endDate:'today'}]
+  const report=async names=>{
+   const result=await query('runReport',{dateRanges:dates,currencyCode:'USD',metrics:names.map(name=>({name}))})
+   if(!result.rows?.length||result.metadata?.subjectToThresholding)return null
+   const values=result.rows[0].metricValues.map(v=>Number(v.value))
+   return values.length===names.length&&values.every(Number.isFinite)?values:null
+  }
+  const [purchase,ads]=await Promise.all([report(['activeUsers','totalPurchasers','purchaseRevenue']).catch(()=>null),
+    report(['advertiserAdCost','returnOnAdSpend']).catch(()=>null)])
+  return {purchase,ads}
+ }
 }
