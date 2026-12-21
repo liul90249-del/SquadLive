@@ -1647,7 +1647,9 @@ const liveAIRounds = createLiveAIRounds({
 
 import {storyWallet} from './story-wallet.mjs'
 import {priorityPool} from './story-priority.mjs'
-const purgeStoryActivity=()=>expireInstalls(dataDir).catch(()=>console.error('Story activity expiry failed'))
+const qaStoryDir=join(dataDir,'story-device-check')
+const qaDrama=storyService(qaStoryDir)
+const purgeStoryActivity=()=>Promise.all([expireInstalls(dataDir),expireInstalls(qaStoryDir,Date.now(),1)]).catch(()=>console.error('Story activity expiry failed'))
 purgeStoryActivity()
 setInterval(purgeStoryActivity,3600000).unref()
 const dramaPool=priorityPool()
@@ -1668,6 +1670,13 @@ async function route(req, res) {
     if(!notice&&!allowWebReturnRequest(req,'storychat-wallet'))return jsonResponse(res,429,{error:'Slow down'})
     const b=await readJSON(req,65536)
     const reply=await walletForDrama(notice?{signedPayload:b?.signedPayload,environment:url.pathname.endsWith('/sandbox')?'Sandbox':'Production'}:b,notice)
+    return jsonResponse(res,reply.status,reply.body)
+  }
+  if(req.method==='POST'&&url.pathname==='/v1/storychat/events-qa'){
+    if(!allowWebReturnRequest(req,'storychat-events'))return jsonResponse(res,429,{error:'Slow down'})
+    const body=await readJSON(req,1024)
+    if(!body?.installation)return jsonResponse(res,400,{error:'Missing test installation'})
+    const reply=await qaDrama.handle('events',body,'qa')
     return jsonResponse(res,reply.status,reply.body)
   }
   if(req.method==='POST' && ['/v1/storychat/chat','/v1/storychat/events','/v1/storychat/turn'].includes(url.pathname)){
@@ -1704,6 +1713,7 @@ async function route(req, res) {
     }
     report.alerts=alerts(report,events)
     if(url.searchParams.get('summary')==='today')return jsonResponse(res,200,{generatedAt,stats:todayStats(report),alerts:report.alerts})
+    report.deviceChecks=(await activityReport(qaStoryDir,generatedAt)).filter(u=>u.last>=generatedAt-86400000).slice(0,5)
     report.usage=usageRows(events,report.daily.map(r=>r.date))
     return jsonResponse(res,200,report)
   }

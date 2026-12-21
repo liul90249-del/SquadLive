@@ -20,8 +20,8 @@ export async function trackInstall(dir,b,t){
  await mkdir(root(dir),{recursive:true})
  await appendFile(join(root(dir),utc(t)+'.ndjson'),JSON.stringify(record)+'\n',{mode:0o600})
 }
-export async function expireInstalls(dir,t=Date.now()){
- for(const file of await files(dir))if(file.slice(0,10)<cutoff(t))await unlink(join(root(dir),file))
+export async function expireInstalls(dir,t=Date.now(),days=90){
+ for(const file of await files(dir))if(file.slice(0,10)<utc(t-(days-1)*day))await unlink(join(root(dir),file))
 }
 export async function activityReport(dir,t=Date.now()){
  const users=new Map(),today=utc(t),since=utc(t-6*day)
