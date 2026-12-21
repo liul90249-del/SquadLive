@@ -1,3 +1,4 @@
+import {activityReport,expireInstalls} from './story-activity.mjs'
 import {wallets,summarize} from './story-operations.mjs'
 import {storyService} from "./storychat.mjs";
 import { sharePost, proofSummary, rewardSchedule, postKey, reviewAward } from "./share-post.mjs";
@@ -1641,6 +1642,9 @@ const liveAIRounds = createLiveAIRounds({
 
 import {storyWallet} from './story-wallet.mjs'
 import {priorityPool} from './story-priority.mjs'
+const purgeStoryActivity=()=>expireInstalls(dataDir).catch(()=>console.error('Story activity expiry failed'))
+purgeStoryActivity()
+setInterval(purgeStoryActivity,3600000).unref()
 const dramaPool=priorityPool()
 const walletForDrama=storyWallet(dataDir,undefined,undefined,dramaPool)
 const drama=storyService(dataDir,undefined,undefined,undefined,dramaPool);
@@ -1681,8 +1685,9 @@ async function route(req, res) {
       })
       return jsonResponse(res,200,ga)
     }
-    const [events,accounts]=await Promise.all([drama.report(),wallets(dataDir)])
-    return jsonResponse(res,200,{...summarize(events,days),...accounts})
+    const generatedAt=Date.now()
+    const [events,accounts,installs]=await Promise.all([drama.report(),wallets(dataDir,generatedAt),activityReport(dataDir,generatedAt)])
+    return jsonResponse(res,200,{...summarize(events,days,generatedAt),...accounts,generatedAt,installs})
   }
   if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){
     if(!requireAdmin(req,res))return;
@@ -1815,7 +1820,7 @@ async function route(req, res) {
     return res.end(html);
   }
 
-  if (req.method === "GET" && ["/story-admin.mjs", "/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
+  if (req.method === "GET" && ["/story-today.mjs", "/story-admin.mjs", "/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
     const content = await readFile(join(__dirname, url.pathname.slice(1)), "utf8");
     res.writeHead(200, { "content-type": url.pathname.endsWith('.css')
       ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8" });

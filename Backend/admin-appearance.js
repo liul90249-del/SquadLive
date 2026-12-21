@@ -98,7 +98,7 @@
     const isSandBus = picker.value === 'sandbus';
     nav.hidden = picker.value === 'squadlive' || (isSandBus && !sandBusPanels.length);
     const navigation = picker.value === 'storychat'
-      ? [['dvHead','数据概览','◫'],['dvTrend','每日趋势','↗'],['dvPlot','剧情与互动','◇'],['dvUsers','用户与点数','◎'],['dvOrders','订阅与订单','▤'],['dvGA','Google 分析','◈']]
+      ? [['dvHead','今日数据','◫'],['dvTrend','每日趋势','↗'],['dvPlot','剧情与互动','◇'],['dvUsers','用户列表','◎'],['dvOrders','订阅与订单','▤'],['dvGA','Google 分析','◈']]
       : picker.value === 'bbqsort'
       ? [['bbqOverviewPanel', '玩家与关卡', '◫'], ['bbqUsersPanel', '用户列表', '◎'],
          ['bbqNetworkPanel', 'IP 分析', '◇']]

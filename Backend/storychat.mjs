@@ -1,3 +1,4 @@
+import {validInstall,trackInstall} from './story-activity.mjs'
 import {requestLiveCompletion} from './live-ai-completion.mjs';
 import {recapContext,recapReply} from './story-recap.mjs';
 import {filmContext,ensembleContext,sceneReply} from './story-ensemble.mjs';
@@ -66,8 +67,9 @@ export function storyService(directory,complete=requestDeepSeekCompletion,now=()
   if(!b||typeof b!=='object'||!chapters.includes(b.chapter))return fail(400,'invalid chapter');
   if(action==='events'){
    if(typeof b.name!=='string'||!Object.hasOwn(events,b.name)||!events[b.name].includes(b.detail)
-      ||Object.keys(b).some(k=>!['name','chapter','detail'].includes(k)))return fail(400,'invalid event');
+      ||!validInstall(b)||Object.keys(b).some(k=>!['name','chapter','detail','installation','build'].includes(k)))return fail(400,'invalid event');
    await update(r=>{const k=[b.name,b.chapter,b.detail].join('/');r.events[k]=(r.events[k]||0)+1;});
+   if(b.installation)await trackInstall(directory,b,now().getTime()).catch(()=>console.error('Story installation activity unavailable'))
    return {status:200,body:{accepted:true}};
   }
   const {chapter,character,text,tags,history}=b;

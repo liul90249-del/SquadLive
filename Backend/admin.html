@@ -773,7 +773,18 @@
       </section>
       <section class="section" id="section-storychat">
         <div class="panel" id="dvHead">
-          <h2>短剧运营概览</h2>
+          <h2>今日 · 实时数据</h2>
+          <p class="sub" id="dvClock"></p>
+          <div id="dvAudience"></div>
+          <h3>观看与互动 · 次数</h3><div class="cards" id="dvToday"></div>
+          <h3>正式账本 · 今日交易与当前权益</h3>
+          <p class="sub">仅正式环境。按美区商品定价估算，剔除已撤销订单，非结算收入。撤销按记录时间统计。</p>
+          <div class="cards" id="dvBusiness"></div>
+          <h3>用户活跃 · 仅同意统计的新版安装</h3>
+          <p class="sub">按最近 90 天首次记录及事件时间统计。无新版样本时显示 —，不以钱包或打开次数替代。</p>
+          <div class="cards" id="dvReaders"></div>
+        </div>
+        <div class="panel"><h2>区间概览</h2>
           <label>行为统计范围 <select id="dvDays"><option value="1">今日</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select></label>
           <p class="sub" id="dvStatus" role="status"></p><div class="cards" id="dvCards"></div>
         </div>
@@ -781,12 +792,18 @@
         <div class="panel" id="dvPlot"><h2>剧情与互动</h2><div class="table-scroll" id="dvChapters"></div>
           <details><summary>每日事件明细</summary><div id="dvEvents" class="table-scroll" style="max-height:440px;overflow:auto"></div></details>
         </div>
-        <div class="panel" id="dvUsers"><h2>用户与点数 · 当前账本</h2>
-          <label>账本环境 <select id="dvEnv"><option value="Production">正式</option><option value="Sandbox">沙盒</option><option value="Unknown">历史待确认</option></select></label>
+        <div class="panel" id="dvUsers"><h2>用户列表</h2>
+          <h3>钱包用户 · Apple 验证</h3>
+          <label>账本环境 <select id="dvEnv"><option value="All" selected>全部环境</option><option value="Production">正式</option><option value="Sandbox">沙盒</option><option value="Unknown">历史待确认</option></select></label>
           <label>搜索 <input type="search" id="dvSearch" placeholder="钱包编号或订单编号"></label>
           <p class="sub" id="dvScope"></p><div class="cards" id="dvTotals"></div>
           <div class="table-scroll" id="dvList" style="max-height:480px;overflow:auto"></div>
-          <div id="dvPerson"></div></div>
+          <div id="dvPerson" class="table-scroll"></div>
+          <h3>观看用户 · 按随机安装编号</h3>
+          <p class="sub">仅列出新版同意统计的安装，按最近活跃排序。与钱包分开统计，不含聊天正文。点击编号查看每日行为。</p>
+          <label>查找安装 <input type="search" id="dvFind" placeholder="安装编号、构建号、章节"></label>
+          <div class="table-scroll" id="dvInstalls" style="max-height:480px;overflow:auto"></div>
+          <div class="table-scroll" id="dvActivity"></div></div>
         <div class="panel" id="dvOrders"><h2>订阅与订单 · 全部时间</h2><p class="sub">与用户列表共用环境和搜索条件。撤销及升级不计入有效权益，历史赠点按原始发放记录展示。</p><div class="table-scroll" id="dvSales" style="max-height:520px;overflow:auto"></div></div>
         <div class="panel" id="dvGA"><h2>Google Analytics</h2><div id="dvGoogle"></div></div>
       </section>

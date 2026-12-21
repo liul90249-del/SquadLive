@@ -37,7 +37,7 @@ export async function wallets(dir,now=Date.now()){
    try{
     const w=JSON.parse(await readFile(join(root,name),'utf8'))
     const orders=Object.entries(w.orders).map(([key,o])=>({
-     id:ref(name+':'+key),product:o.product,points:o.points,start:o.start,end:o.end,
+     id:ref(name+':'+key),product:o.product,revokedAt:o.revoked?o.refundStamp:undefined,points:o.points,start:o.start,end:o.end,
      state:o.revoked?'已撤销':o.upgraded?'已升级':o.start>now?'待生效':o.end&&o.end<=now?'已到期':'有效'
     })).sort((a,b)=>b.start-a.start)
     const active=orders.find(o=>o.state==='有效'&&o.product.startsWith('pass_'))
