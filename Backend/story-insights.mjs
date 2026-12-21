@@ -104,3 +104,13 @@ export function alerts({installs,people,failed,generatedAt:now},events){
  for(const [k,r] of Object.entries(chapters))if(r.n>=20&&r.f/r.n<.4)out.push(['关注','第 '+k+' 章完播偏低',r.f+'/'+r.n,'检查停留片段及选择门槛'])
  return out
 }
+
+export function googleTrade(business){
+ const [active,payers,revenue]=business?.purchase||[]
+ const [cost,roas]=business?.ads||[]
+ const conflict=revenue>0&&(!payers||!active)
+ const money=n=>Number.isFinite(n)?'$'+n.toFixed(2):'—'
+ return {conflict,row:[active??'—',payers??'—',conflict?'待核对':money(revenue),
+  !conflict&&active?money(revenue/active):'—',!conflict&&payers?money(revenue/payers):'—',
+  cost>0?money(cost):cost===0?'暂无正成本数据':'不可用',!conflict&&cost>0?(100*roas).toFixed(1)+'%':'—']}
+}

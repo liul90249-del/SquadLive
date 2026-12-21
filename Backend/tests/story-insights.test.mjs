@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {alerts,trade,segments,valuable,plotStats,cohorts,audienceGroups} from '../story-insights.mjs'
+import {googleTrade,alerts,trade,segments,valuable,plotStats,cohorts,audienceGroups} from '../story-insights.mjs'
 import {stamp} from '../story-today.mjs'
 const now=Date.UTC(2026,11,21,10),day=86400000
 const user={first:now-8*day,last:now-3*day,days:{'2026-12-13':{},'2026-12-14':{}},counts:{paywall_view:1},ms:600000,chapters:{'2':{started:now-4*day,ms:5000}},checkpoint:{at:now-3*day,position:31,reason:'pause',clip:'2-A'}}
@@ -32,4 +32,12 @@ test('alert minimums, distinct full days, cost spike, refunds and balance',()=>{
  const people=[{...p,orders:Array(10).fill({...order,state:'已撤销'})},p,...[3,4].map(i=>({...p,orders:[{...order,start:now-i*day}]}))]
  const results=alerts({...report,people,installs:Array(20).fill(user)},events).map(r=>r[1]).join(',')
  for(const key of ['AI 成本升高','追问失败','完播偏低','撤销率','账本核对','付费估算下降'])assert.ok(results.includes(key),key)
+})
+
+test('GA revenue without purchasers and missing spend do not imply return',()=>{
+ const invalid=googleTrade({purchase:[6,0,316.89],ads:[0,0]})
+ assert.equal(invalid.conflict,true)
+ assert.deepEqual(invalid.row.slice(2,5),['待核对','—','—'])
+ assert.equal(invalid.row.at(-1),'—')
+ assert.deepEqual(googleTrade({purchase:[10,2,100],ads:[50,2]}).row,[10,2,'$100.00','$10.00','$50.00','$50.00','200.0%'])
 })

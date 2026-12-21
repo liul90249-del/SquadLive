@@ -1,10 +1,10 @@
-import {audienceGroups,segments,valuable,plotStats,cohorts,trade} from './story-insights.mjs'
+import {googleTrade,audienceGroups,segments,valuable,plotStats,cohorts,trade} from './story-insights.mjs'
 import {valueStats,viewingStats,walletHistory,visitState,retention,todayStats,stamp,envName,total} from './story-today.mjs'
 const $=id=>document.getElementById('dv'+id)
 const date=n=>n?new Date(n).toISOString().slice(0,16).replace('T',' '):'—'
 const product=k=>({pass_weekly:'周卡',pass_monthly:'月卡',pass_yearly:'年卡',unlock_endings:'永久结局'})[k]||k||'—'
 const names={story_start:'进入剧情',chapter_start:'章节开始',choice_view:'选择页',choice_select:'选择',ending_view:'结局',rewind:'回看',chapter_watch:'观看时长',chat_open:'打开对话',chat_send:'发言',chat_result:'回复',turn_complete:'完成对话',turn_fail:'对话失败',film_send:'剧情追问',film_result:'追问成功',film_fail:'追问失败',scene_start:'场景',paywall_view:'付费页',subtitle_change:'字幕切换',demo_unlock:'演示解锁'}
-const ids=['Alerts','Groups','Efficiency','Revenue','Paths','Growth','Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
+const ids=['GoogleWarning','Alerts','Groups','Efficiency','Revenue','Paths','Growth','Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
 let refreshTimer
 export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  clearTimeout(refreshTimer)
@@ -19,11 +19,11 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  async function google(){
   const g=await api('/v1/admin/products/storychat/analytics?days='+days).catch(()=>null)
   if(!current())return
-  const [active,payers,revenue]=g?.business?.purchase||[]
-  const [cost,roas]=g?.business?.ads||[]
-  const money=n=>Number.isFinite(n)?'$'+n.toFixed(2):'—'
+  const {conflict,row}=googleTrade(g?.business)
+  const warning=conflict?'GA4 近 '+days+' 天报告了正收入，但购买用户或活跃用户为零。已暂停显示相关收益指标，请核对测试流量及正式订单。':''
+  $('GoogleWarning').textContent=warning
   $('Efficiency').innerHTML='<h3>Google 经营效率 · '+days+' 天</h3><p class="sub">GA4 资源时区，含测试。购买收入除以活跃用户或购买用户。ROAS 使用 Google 返回的总收入与广告费用比，仅在有成本时展示，不能用于判断单个广告的增量收益。</p>'+
-   grid('活跃用户|购买用户|购买收入 USD|ARPU|ARPPU|广告费 USD|ROAS',[[active??'—',payers??'—',money(revenue),active?money(revenue/active):'—',payers?money(revenue/payers):'—',cost>0?money(cost):'暂无正成本数据',cost>0?(100*roas).toFixed(1)+'%':'—']])
+   grid('活跃用户|购买用户|购买收入 USD|ARPU|ARPPU|广告费 USD|ROAS',[row])+(warning?'<p>'+e(warning)+'</p>':'')
   const link='<a href="https://console.firebase.google.com/project/mafia-choice-dark-vow/analytics/app/ios:com.liul.storychat/streamview" target="_blank" rel="noopener">打开 Firebase 实时报告 ↗</a>'
   if(g?.status!=='ready'){
    const reason=g?.status==='forbidden'?'Google 拒绝读取（403），请核对媒体资源 570202695 的查看权限及 Analytics Data API。':g?.status==='not_configured'?'尚未配置可用的 GA4 服务账号。':'Google 报表暂时不可用，请稍后刷新。'
@@ -53,7 +53,7 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  $('Business').innerHTML=group(stats.business)
  $('Readers').innerHTML=group(stats.readers)
  const notices=snapshot.alerts||[]
- $('Alerts').innerHTML='<h3>经营预警 · '+notices.length+' 项</h3>'+(notices.length?grid('等级|指标|触发依据|建议',notices):'<p class="sub">暂无触发。样本不足的项目暂不判断。</p>')
+ $('Alerts').innerHTML='<h3>自建经营预警 · '+notices.length+' 项</h3>'+(notices.length?grid('等级|指标|触发依据|建议',notices):'<p class="sub">暂无触发。样本不足的项目暂不判断。</p>')
  }
  paintToday(data)
  async function tick(){
