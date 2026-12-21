@@ -28,13 +28,13 @@ export function appleWalletProof(){
   const identity=notification?tx:await verifier.verifyAndDecodeAppTransaction(proof)
   if(!numeric(identity?.appTransactionId)||identity.bundleId!==bundle)throw Error()
   if(tx&&(tx.bundleId!==bundle||tx.environment!==environment||tx.appTransactionId!==identity.appTransactionId))throw Error()
-  return {owner:hash(bundle+'|'+environment+'|'+identity.appTransactionId),tx,event,signedAt}
+  return {environment,owner:hash(bundle+'|'+environment+'|'+identity.appTransactionId),tx,event,signedAt}
  }
 }
 export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now,pool=null){
  const root=join(dir,'darkvow-wallet-v1')
  let queue=Promise.resolve()
- async function commit(b,{owner,tx,event,signedAt},notice){
+ async function commit(b,{owner,tx,event,signedAt,environment},notice){
   const file=join(root,owner+'.json')
   let w
   try{w=JSON.parse(await readFile(file,'utf8'))}catch(e){
@@ -42,6 +42,8 @@ export function storyWallet(dir,verify=appleWalletProof(),clock=Date.now,pool=nu
    w={balance:3,version:0,orders:{},spent:{},rewards:{}}
   }
   let dirty=!w.version
+  // Only use the environment from the Apple-verified proof. Never infer legacy rows.
+  if(environment && !w.environment){w.environment=environment;dirty=true}
   const now=clock(),today=day(now)
   if(tx){
    const id=tx.transactionId,product=tx.productId

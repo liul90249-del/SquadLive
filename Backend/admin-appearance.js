@@ -54,6 +54,7 @@
   document.getElementById('squadNav').after(nav);
   const productLogos = {
     squadlive: '/assets/landing/squadlive-logo.png',
+    storychat: '/assets/products/storychat.png',
     cleaner: '/assets/products/cleaner.png',
     dailyme: '/assets/products/dailyme.png',
     nutriscan: '/assets/products/nutriscan.png',
@@ -96,7 +97,9 @@
     document.title = `${productName} · 管理后台`;
     const isSandBus = picker.value === 'sandbus';
     nav.hidden = picker.value === 'squadlive' || (isSandBus && !sandBusPanels.length);
-    const navigation = picker.value === 'bbqsort'
+    const navigation = picker.value === 'storychat'
+      ? [['dvHead','数据概览','◫'],['dvTrend','每日趋势','↗'],['dvPlot','剧情与互动','◇'],['dvUsers','用户与点数','◎'],['dvOrders','订阅与订单','▤'],['dvGA','Google 分析','◈']]
+      : picker.value === 'bbqsort'
       ? [['bbqOverviewPanel', '玩家与关卡', '◫'], ['bbqUsersPanel', '用户列表', '◎'],
          ['bbqNetworkPanel', 'IP 分析', '◇']]
       : picker.value === 'catswipe'
@@ -132,7 +135,7 @@
       showSandBusView(link.hash, true);
       return;
     }
-    if (picker.value === 'catswipe' || picker.value === 'bbqsort') {
+    if (picker.value === 'storychat' || picker.value === 'catswipe' || picker.value === 'bbqsort') {
       event.preventDefault();
       const target = document.getElementById(link.hash.slice(1));
       if (target) {

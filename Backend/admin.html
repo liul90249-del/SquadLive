@@ -492,6 +492,7 @@
         <option value="nutriscan">NutriScan</option>
         <option value="subguard">SubGuard</option>
         <option value="sparkle">Sparkle Color</option>
+        <option value="storychat">Mafia Choice: Dark Vow</option>
         <option value="catswipe">CatSwipe</option>
         <option value="sandbus">Sand Bus</option>
         <option value="bbqsort">BBQ Sort Rush</option>
@@ -770,6 +771,25 @@
           <div id="sandbusRealtimeRows" class="table-scroll" tabindex="0" role="region" aria-label="按平台查看实时事件"></div>
         </div>
       </section>
+      <section class="section" id="section-storychat">
+        <div class="panel" id="dvHead">
+          <h2>短剧运营概览</h2>
+          <label>行为统计范围 <select id="dvDays"><option value="1">今日</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select></label>
+          <p class="sub" id="dvStatus" role="status"></p><div class="cards" id="dvCards"></div>
+        </div>
+        <div class="panel" id="dvTrend"><h2>每日趋势 · UTC</h2><div class="table-scroll" id="dvDaily"></div></div>
+        <div class="panel" id="dvPlot"><h2>剧情与互动</h2><div class="table-scroll" id="dvChapters"></div>
+          <details><summary>每日事件明细</summary><div id="dvEvents" class="table-scroll" style="max-height:440px;overflow:auto"></div></details>
+        </div>
+        <div class="panel" id="dvUsers"><h2>用户与点数 · 当前账本</h2>
+          <label>账本环境 <select id="dvEnv"><option value="Production">正式</option><option value="Sandbox">沙盒</option><option value="Unknown">历史待确认</option></select></label>
+          <label>搜索 <input type="search" id="dvSearch" placeholder="钱包编号或订单编号"></label>
+          <p class="sub" id="dvScope"></p><div class="cards" id="dvTotals"></div>
+          <div class="table-scroll" id="dvList" style="max-height:480px;overflow:auto"></div>
+          <div id="dvPerson"></div></div>
+        <div class="panel" id="dvOrders"><h2>订阅与订单 · 全部时间</h2><p class="sub">与用户列表共用环境和搜索条件。撤销及升级不计入有效权益，历史赠点按原始发放记录展示。</p><div class="table-scroll" id="dvSales" style="max-height:520px;overflow:auto"></div></div>
+        <div class="panel" id="dvGA"><h2>Google Analytics</h2><div id="dvGoogle"></div></div>
+      </section>
       <section class="section" id="section-catswipe">
         <div class="panel">
           <div class="panel-head">
@@ -847,11 +867,11 @@
       document.getElementById("squadNav").style.display = state.product === "squadlive" ? "" : "none";
       if (state.product === "squadlive") switchSection("overview");
       else {
-        const usesFirebase = ['sandbus', 'catswipe', 'bbqsort'].includes(state.product);
+        const usesFirebase = ['sandbus', 'catswipe', 'bbqsort', 'storychat'].includes(state.product);
         const sectionId = usesFirebase ? `section-${state.product}` : 'section-product';
         document.querySelectorAll(".section").forEach(section => section.classList.toggle("active", section.id === sectionId));
         document.getElementById("pageTitle").textContent = productPicker.selectedOptions[0].textContent;
-        document.getElementById("pageSub").textContent = usesFirebase
+        document.getElementById("pageSub").textContent = state.product === 'storychat' ? '剧情事件 · Apple 钱包账本 · Google Analytics' : usesFirebase
           ? 'Firebase Analytics' : '真实注册、活跃、已验证订单与退款';
       }
       loadAll();
@@ -2105,7 +2125,18 @@
       }
     }
 
+    let storyVersion=0;
+    document.getElementById('dvDays').onchange=()=>loadAll();
     async function loadAll() {
+      const version=++storyVersion;
+      if(state.product==='storychat'){
+        const current=()=>version===storyVersion && state.product==='storychat';
+        try {
+          const {loadStory}=await import('/story-admin.mjs');
+          if(current())await loadStory({api,escapeHTML,table,metricCard,current});
+        }catch(error){if(current())document.getElementById('dvStatus').textContent='读取失败 · '+error.message;}
+        return;
+      }
       if (state.product === 'bbqsort') return Promise.all([loadBBQSort(), loadBBQPlayers()]);
       if (state.product === 'catswipe') return loadCatSwipe();
       if (state.product === 'sandbus') return Promise.all([loadSandBusRealtime(), loadSandBus(), loadSandBusUsers()]);
@@ -2261,7 +2292,7 @@
     if (state.product !== "squadlive") productPicker.onchange();
     else loadAll();
     setInterval(() => {
-      if (!['sandbus', 'catswipe', 'bbqsort'].includes(state.product)) loadAll();
+      if (!['sandbus', 'catswipe', 'bbqsort', 'storychat'].includes(state.product)) loadAll();
     }, 30000);
   </script>
 </body>

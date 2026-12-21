@@ -1,3 +1,4 @@
+import {wallets,summarize} from './story-operations.mjs'
 import {storyService} from "./storychat.mjs";
 import { sharePost, proofSummary, rewardSchedule, postKey, reviewAward } from "./share-post.mjs";
 import { sessionMetadata, validGoal, goalGuidance } from "./live-goals.mjs";
@@ -49,6 +50,10 @@ const sandBusAnalytics = createSandBusAnalytics({
   propertyId: process.env.SANDBUS_GA_PROPERTY_ID,
   credentialsJson: process.env.SANDBUS_GA_CREDENTIALS,
 });
+const storyAnalytics = createCatSwipeAnalytics({
+  propertyId:'570202695',
+  credentialsJson:process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS
+});
 const catSwipeAnalytics = createCatSwipeAnalytics({
   propertyId: process.env.CATSWIPE_GA_PROPERTY_ID,
   credentialsJson: process.env.CATSWIPE_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS,
@@ -68,6 +73,7 @@ const supportPagePath = join(__dirname, "support.html");
 const privacyPagePath = join(__dirname, "privacy.html");
 const termsPagePath = join(__dirname, "terms.html");
 const landingAssets = new Map([
+  ["/assets/products/storychat.png", { path: join(__dirname, "assets", "products", "storychat.png"), contentType: "image/png" }],
   ["/assets/products/sandbus.png", { path: join(__dirname, "assets", "products", "sandbus.png"), contentType: "image/png" }],
   ["/assets/products/cleaner.png", { path: join(__dirname, "assets", "products", "cleaner.png"), contentType: "image/png" }],
   ["/assets/products/dailyme.png", { path: join(__dirname, "assets", "products", "dailyme.png"), contentType: "image/png" }],
@@ -1661,6 +1667,17 @@ async function route(req, res) {
     const reply=await drama.handle(action,await readJSON(req,action==='events'?1024:32768),clientIPAddress(req)||'unknown');
     return jsonResponse(res,reply.status,reply.body);
   }
+  if(req.method==='GET' && ['/v1/admin/products/storychat/operations','/v1/admin/products/storychat/analytics'].includes(url.pathname)){
+    if(!requireAdmin(req,res))return;
+    const days=Number(url.searchParams.get('days')||7)
+    if(![1,7,30,90].includes(days))return jsonResponse(res,400,{error:'Invalid range'})
+    if(url.pathname.endsWith('/analytics')){
+      const ga=await storyAnalytics(days).catch(()=>({status:'unavailable'}))
+      return jsonResponse(res,200,ga)
+    }
+    const [events,accounts]=await Promise.all([drama.report(),wallets(dataDir)])
+    return jsonResponse(res,200,{...summarize(events,days),...accounts})
+  }
   if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){
     if(!requireAdmin(req,res))return;
     return jsonResponse(res,200,await drama.report());
@@ -1792,7 +1809,7 @@ async function route(req, res) {
     return res.end(html);
   }
 
-  if (req.method === "GET" && ["/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
+  if (req.method === "GET" && ["/story-admin.mjs", "/catswipe-admin.mjs", "/admin-appearance.css", "/admin-appearance.js", "/admin-insights.css", "/admin-insights.mjs", "/admin-refresh.mjs", "/admin-health.mjs", "/admin-preferences.mjs", "/admin-insights-core.mjs", "/admin-subscriptions.mjs", "/admin-subscriptions.css", "/admin-paywall.mjs", "/admin-marketing.mjs", "/admin-marketing.css", "/marketing-core.mjs", "/web-return-report.mjs", "/admin-marketing-paths.mjs", "/marketing-paths-report.mjs", "/marketing-time.mjs"].includes(url.pathname)) {
     const content = await readFile(join(__dirname, url.pathname.slice(1)), "utf8");
     res.writeHead(200, { "content-type": url.pathname.endsWith('.css')
       ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8" });
