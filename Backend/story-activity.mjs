@@ -37,6 +37,7 @@ export async function activityReport(dir,t=Date.now()){
    const r=u.days[d]??={opens:0,watch:0,picks:[],chats:0,ends:0,last:0}
    u.first=Math.min(u.first,ms)
    const c=u.chapters[chapter]??={watch:0,visits:0,choices:0,ends:0,asks:0}
+   observe(u,c,r,ms,name,chapter,detail)
    u.counts[name]=(u.counts[name]||0)+1
    if(name==='chapter_start')c.visits++
    if(name==='chapter_watch')c.watch=Math.max(c.watch,Number(detail.slice(1)))
@@ -71,4 +72,35 @@ export async function activityReport(dir,t=Date.now()){
   }
  }
  return [...users.values()].sort((a,b)=>b.last-a.last)
+}
+
+export function validSignal(b){
+ if(!b.installation||!validInstall(b)||Object.keys(b).length!==5)return false
+ const x=b.detail
+ if(b.name==='funnel')return ['reward','item','pass'].includes(x)
+ if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==4)return false
+ const matches=(v,re)=>typeof v==='string'&&re.test(v)
+ if(b.name==='device')return matches(x.model,/^(?:(?:iPhone|iPad)\d{1,2},\d{1,2}|other)$/)&&matches(x.os,/^\d{1,2}\.\d{1,2}\.\d{1,2}$/)&&matches(x.region,/^(?:[A-Z]{2}|\d{3})$/)&&matches(x.language,/^[a-z]{2,3}$/)
+ return b.name==='depth'&&matches(x.clip,/^(?:[1-5]|6[ABC])(?:-[ABC]|-end)?$/)&&x.clip.split('-')[0]===b.chapter
+  &&Number.isInteger(x.position)&&x.position>=0&&x.position<=86400&&Number.isInteger(x.ms)&&x.ms>=0&&x.ms<=17000
+  &&['tick','exit','clip','pause','finish','skip','panel'].includes(x.reason)
+}
+
+function observe(u,c,r,ms,name,chapter,x){
+ if(name==='device')u.device=x
+ if(name==='depth'){
+  c.ms=(c.ms||0)+x.ms
+  r.ms=(r.ms||0)+x.ms
+  u.ms=(u.ms||0)+x.ms
+  u.checkpoint={...x,at:ms}
+  if(['exit','pause','panel','skip'].includes(x.reason))u.stop=u.checkpoint
+  if(x.ms)c.started=Math.min(c.started??ms,ms)
+  if(x.reason==='skip')c.skips=(c.skips||0)+1
+  if(x.reason==='finish'&&c.ms)c.finished=true
+ }
+ if(name==='funnel'){
+  if(x==='reward')u.ad=Math.min(u.ad??ms,ms)
+  else u.paid=Math.min(u.paid??ms,ms)
+  if(x==='pass')u.pass=Math.min(u.pass??ms,ms)
+ }
 }

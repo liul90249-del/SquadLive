@@ -64,3 +64,27 @@ export function retention(users,now){
   return ['第 '+n+' 天',ready.length,back,ready.length?(back*100/ready.length).toFixed(1)+'%':'—']
  })
 }
+
+export function valueStats(people,now){
+ const wallets=people.filter(p=>p.env==='Production')
+ const orders=wallets.map(p=>p.orders.filter(o=>o.start<=now&&o.state!=='已撤销'))
+ const payers=orders.filter(xs=>xs.length).length
+ const gross=amount(orders.flat())
+ const avg=n=>n&&gross!=='—'?'$'+(Number(gross.slice(1))/n).toFixed(2):'—'
+ return [wallets.length,payers,wallets.length?gross:'—',avg(wallets.length),avg(payers)]
+}
+export function viewingStats(installs){
+ const minutes=n=>n==null?'—':(n/60000).toFixed(2)
+ const rate=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
+ const paid=installs.filter(u=>u.paid)
+ const eligible=installs.filter(u=>u.ad&&(!u.pass||u.ad<u.pass))
+ const converted=eligible.filter(u=>u.pass)
+ const watched=installs.filter(u=>u.ms)
+ const chapters=[...new Set(watched.flatMap(u=>Object.keys(u.chapters)))].sort().map(k=>{
+  const rows=watched.map(u=>u.chapters[k]).filter(c=>c?.ms)
+  const finished=rows.filter(c=>c.finished).length
+  return [k,rows.length,minutes(total(rows,c=>c.ms)),finished,rate(finished,rows.length),total(rows,c=>c.skips||0)]
+ }).filter(row=>row[1])
+ return {chapters,summary:[watched.length,watched.length?minutes(total(watched,u=>u.ms)):'—',paid.length,
+ paid.length?minutes(total(paid,u=>u.paid-u.first)/paid.length):'—',eligible.length,converted.length,rate(converted.length,eligible.length)]}
+}

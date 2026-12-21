@@ -52,10 +52,13 @@ const sandBusAnalytics = createSandBusAnalytics({
   propertyId: process.env.SANDBUS_GA_PROPERTY_ID,
   credentialsJson: process.env.SANDBUS_GA_CREDENTIALS,
 });
-const storyAnalytics = createCatSwipeAnalytics({
+import {storyAcquisition,usageRows} from './story-growth.mjs'
+const storyOptions = {
   propertyId:'570202695',
   credentialsJson:process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS
-});
+}
+const storyAnalytics=createCatSwipeAnalytics(storyOptions)
+const acquisition=storyAcquisition(storyOptions)
 const catSwipeAnalytics = createCatSwipeAnalytics({
   propertyId: process.env.CATSWIPE_GA_PROPERTY_ID,
   credentialsJson: process.env.CATSWIPE_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS,
@@ -1684,12 +1687,14 @@ async function route(req, res) {
         const email=JSON.parse(process.env.DARKVOW_GA_CREDENTIALS || process.env.SANDBUS_GA_CREDENTIALS || '{}').client_email
         return {status:'forbidden',code,viewer:/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email)?email:undefined}
       })
+      if(ga.status==='ready')return jsonResponse(res,200,{...ga,growth:await acquisition(days).catch(()=>null)})
       return jsonResponse(res,200,ga)
     }
     const generatedAt=Date.now()
     const [events,accounts,installs]=await Promise.all([drama.report(),wallets(dataDir,generatedAt),activityReport(dataDir,generatedAt)])
     const report={...summarize(events,days,generatedAt),...accounts,generatedAt,installs}
     if(url.searchParams.get('summary')==='today')return jsonResponse(res,200,{generatedAt,stats:todayStats(report)})
+    report.usage=usageRows(events,report.daily.map(r=>r.date))
     return jsonResponse(res,200,report)
   }
   if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/metrics'){

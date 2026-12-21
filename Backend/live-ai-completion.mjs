@@ -11,7 +11,7 @@ Do not end every reply with a question. A short acknowledgement is often enough.
 `.trim();
 
 // Each provider gets one bounded attempt so fallback fits inside the client's 18s budget.
-export async function requestLiveCompletion({ messages, maxTokens = 160, frameJPEG, env = process.env, fetchImpl = fetch }) {
+export async function requestLiveCompletion({ messages, maxTokens = 160, frameJPEG, env = process.env, fetchImpl = fetch, onUsage }) {
   const attempts = [];
   const lastMessage = messages.at(-1);
   const openAIMessages = frameJPEG && lastMessage?.role === 'user'
@@ -33,6 +33,7 @@ export async function requestLiveCompletion({ messages, maxTokens = 160, frameJP
       });
       if (response.ok) {
         const data = await response.json();
+        if (onUsage) await onUsage('openai',data.model || env.OPENAI_MODEL || 'gpt-5.4-mini',data.usage);
         const content = data?.choices?.[0]?.message?.content;
         if (typeof content === 'string' && content.trim()) {
           return { content: content.trim(), source: 'openai', model: data.model || env.OPENAI_MODEL || 'gpt-5.4-mini',
@@ -51,7 +52,7 @@ export async function requestLiveCompletion({ messages, maxTokens = 160, frameJP
   } else {
     attempts.push({ provider: 'openai', reason: 'missing_key', providerStatus: null });
   }
-  const result = await requestDeepSeekCompletion({ apiKey: env.DEEPSEEK_API_KEY, fetchImpl,
+  const result = await requestDeepSeekCompletion({ apiKey: env.DEEPSEEK_API_KEY, fetchImpl, onUsage,
     timeoutMs: 6000, maxAttempts: 1,
     payload: { model: env.DEEPSEEK_MODEL || 'deepseek-flash', thinking: { type: 'disabled' },
       messages, temperature: 0.7, max_tokens: maxTokens } });

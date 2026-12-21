@@ -812,13 +812,14 @@
           <div class="table-scroll" id="dvList" style="max-height:480px;overflow:auto"></div>
           <div id="dvPerson" class="table-scroll"></div>
         </div>
+        <div class="panel table-scroll" id="dvGrowth"></div>
         <div class="panel" id="dvViewers"><h2>观看用户 · 按随机安装编号</h2>
           <h3>首次记录后的回访</h3>
           <p class="sub">按最近 90 天内首次记录分组，只统计观察日已完整结束的安装。回访为该日再次收到任一行为，不代表首次下载留存。</p>
           <div class="table-scroll" id="dvRetention"></div>
           <p class="sub">仅列出新版同意统计的安装，按最近活跃排序。与钱包分开统计，不含聊天正文。点击编号查看每日行为。</p>
-          <div class="dv-filters"><label>行为分组 <select id="dvBehavior"><option value="all">全部安装</option><option value="active">今日活跃</option><option value="return">多日回访</option><option value="lost">至少 7 天未活跃</option><option value="stuck">看过选项未选择</option><option value="end">已看结局</option><option value="send">主动发言</option><option value="failed">发生对话失败</option><option value="paywall">看过付费页</option></select></label>
-          <label>查找安装 <input type="search" id="dvFind" placeholder="安装编号、构建号、章节"></label></div>
+          <div class="dv-filters"><label>行为分组 <select id="dvBehavior"><option value="all">全部安装</option><option value="active">今日活跃</option><option value="return">多日回访</option><option value="lost">至少 7 天未活跃</option><option value="stuck">看过选项未选择</option><option value="end">已看结局</option><option value="send">主动发言</option><option value="failed">发生对话失败</option><option value="paid">观察到付费</option><option value="converted">广告后开通会员</option><option value="paywall">看过付费页</option></select></label>
+          <label>查找安装 <input type="search" id="dvFind" placeholder="编号、版本、章节、型号、地区、语言"></label></div>
           <div class="table-scroll" id="dvInstalls" style="max-height:480px;overflow:auto"></div>
           <div class="table-scroll" id="dvActivity"></div></div>
         <div class="panel" id="dvOrders"><h2>订阅与订单 · 全部时间</h2><p class="sub">与用户列表共用环境和搜索条件。撤销及升级不计入有效权益，历史赠点按原始发放记录展示。</p><div class="table-scroll" id="dvSales" style="max-height:520px;overflow:auto"></div></div>

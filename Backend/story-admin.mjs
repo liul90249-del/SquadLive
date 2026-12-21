@@ -1,9 +1,9 @@
-import {walletHistory,visitState,retention,todayStats,stamp,envName,total} from './story-today.mjs'
+import {valueStats,viewingStats,walletHistory,visitState,retention,todayStats,stamp,envName,total} from './story-today.mjs'
 const $=id=>document.getElementById('dv'+id)
 const date=n=>n?new Date(n).toISOString().slice(0,16).replace('T',' '):'—'
 const product=k=>({pass_weekly:'周卡',pass_monthly:'月卡',pass_yearly:'年卡',unlock_endings:'永久结局'})[k]||k||'—'
 const names={story_start:'进入剧情',chapter_start:'章节开始',choice_view:'选择页',choice_select:'选择',ending_view:'结局',rewind:'回看',chapter_watch:'观看时长',chat_open:'打开对话',chat_send:'发言',chat_result:'回复',turn_complete:'完成对话',turn_fail:'对话失败',film_send:'剧情追问',film_result:'追问成功',film_fail:'追问失败',scene_start:'场景',paywall_view:'付费页',subtitle_change:'字幕切换',demo_unlock:'演示解锁'}
-const ids=['Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
+const ids=['Growth','Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
 let refreshTimer
 export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  clearTimeout(refreshTimer)
@@ -30,6 +30,8 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
    grid('事件|次数|用户数',g.eventRows.map(r=>[r.name,r.eventCount,r.totalUsers]))+
    grid('版本|设备类型|活跃用户|会话',g.versions.map(r=>[r.version,r.device,r.activeUsers,r.sessions]))+
    grid('国家或地区|城市|活跃用户',g.regions.map(r=>[r.country,r.city,r.activeUsers]))
+  $('Google').innerHTML+='<h3>首次获客与设备 · '+days+' 天</h3><p class="sub">按首次渠道区分自然、付费和其他流量。Direct、Unassigned 和未设置单列，不能据此判断为自然安装。仅展示汇总，各维度不可相加。</p>'+
+   (g.growth?g.growth.map((v,i)=>(v.limited?'<p>受隐私阈值或行数限制，最多展示前 100 行。</p>':'')+grid(['首次渠道|来源 / 媒介|推广活动|新增|活跃','设备型号|系统版本|新增|活跃','语言|国家或地区|新增|活跃'][i],v.rows)).join(''):'<p>获客明细暂不可用</p>')
  }
  google().catch(()=>{if(current())$('Google').textContent='Google 报表解析失败'})
  const data=await api('/v1/admin/products/storychat/operations?days='+days)
@@ -58,7 +60,21 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  }
  refreshTimer=setTimeout(tick,30000)
  const fields=items=>'<dl class="dv-fields">'+items.map(([key,value])=>'<div><dt>'+e(key)+'</dt><dd>'+e(value)+'</dd></div>').join('')+'</dl>'
- const labels={lucas:'卢卡斯',dante:'但丁',vivian:'薇薇安',private:'单聊',duo:'双人',now_private:'此刻私聊',now_group:'此刻群聊',cloud:'云端',past:'往事',sequel:'后续',ending:'结局',coins:'点数',none:'—',s10:'10 秒',s30:'30 秒',s60:'60 秒','zh-Hans':'简体中文','zh-Hant':'繁体中文',en:'英语',es:'西班牙语',ja:'日语',ko:'韩语'}
+ const min=n=>n==null?'—':(n/60000).toFixed(2)
+ const reason={tick:'播放中',panel:'打开面板',exit:'离开播放',pause:'暂停',skip:'跳过',clip:'片段结束',finish:'到达章末'}
+ const position=x=>x?x.clip+' · '+x.position+' 秒 · '+reason[x.reason]:'—'
+ const device=x=>x?[x.model,'iOS '+x.os,x.region,x.language].join(' / '):'—'
+ const format=(n,v)=>n==='device'?device(v):n==='depth'?position(v)+' · +'+(v.ms/1000).toFixed(1)+' 秒':labels[v]||v
+ const stats=viewingStats(installs)
+ $('Growth').innerHTML='<h2>观看深度与首付 · 最近 90 天</h2><p class="sub">仅统计同意后的安装。首付按窗口内首次收到主动购买成功事件计算，起点为首次记录。广告转会员要求先获奖励后首次开通，无法证明归因。仅含正式购买信号，以独立账本为准。</p>'+
+ (installs.length?grid('观看安装|总分钟|付费安装|平均首付耗时（分）|获奖励且此前未订阅（窗口内）|随后订阅|转化率',[stats.summary]):'<p>尚无同意上报的新版安装。Build 88 的匿名次数无法回填。</p>')+
+ '<h3>章节完播率</h3><p class="sub">自然到达章末的安装数 ÷ 有播放时长的安装数。直接跳过末段不计完播，途中可跳段。时长按前台实际播放计算，断网或强退可能丢失记录。</p>'+
+ grid('章节|观看安装|观看分钟|到达章末|完播率|跳段次数',stats.chapters)+
+ '<h3>钱包生命周期价值 · 历史至今</h3><p class="sub">仅正式钱包，剔除撤销订单。按美区标价估算，未扣税费和分成。分母不含未建钱包的安装。'+(failed?'部分账本读取失败。':'')+'</p>'+
+ grid('正式钱包|付费钱包|累计付费 USD|每钱包 LTV|每付费钱包 LTV',[valueStats(people,generatedAt)])+
+ '<h3>AI 调用成本 · '+days+' 天</h3><p class="sub">全产品按供应商返回的 token 和标准单价估算，含测试和回退。DeepSeek 按高低峰显示范围。缺失用量和未知模型不计价，历史无记录不等于免费。</p>'+
+ (data.usage?.length?grid('UTC|模型|响应|未缓存输入|缓存输入|输出|缺用量|已知成本 USD',data.usage):'<p>所选日期尚无模型用量记录。</p>')
+ const labels={reward:'广告奖励',item:'购买商品',pass:'订阅',lucas:'卢卡斯',dante:'但丁',vivian:'薇薇安',private:'单聊',duo:'双人',now_private:'此刻私聊',now_group:'此刻群聊',cloud:'云端',past:'往事',sequel:'后续',ending:'结局',coins:'点数',none:'—',s10:'10 秒',s30:'30 秒',s60:'60 秒','zh-Hans':'简体中文','zh-Hant':'繁体中文',en:'英语',es:'西班牙语',ja:'日语',ko:'韩语'}
  const byDetail=m=>Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([k,v])=>(labels[k]||k)+' × '+v).join('、')||'未记录'
  const select=(parent,el)=>{for(const b of parent.querySelectorAll('button'))b.setAttribute('aria-pressed',String(el===b))}
  $('Retention').innerHTML=grid('回访日|可观察安装|回访安装|回访率',retention(installs,generatedAt))
@@ -66,11 +82,11 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
   if(!current())return
   const q=$('Find').value.toLowerCase().trim()
   const matches=installs.filter(u=>{
-   if(![u.id,u.build,u.chapter].some(v=>v.toLowerCase().includes(q)))return false
+   if(![u.id,u.build,u.chapter,device(u.device)].some(v=>v.toLowerCase().includes(q)))return false
    const c=u.counts
-   return {all:true,active:stamp(u.last)===today,return:Object.keys(u.days).length>1,lost:visitState(u,generatedAt).gap>=7,stuck:c.choice_view&&!u.choices,end:c.ending_view,send:u.interactions,failed:c.turn_fail||c.film_fail,paywall:c.paywall_view}[$('Behavior').value]
+   return {all:true,paid:u.paid,converted:u.ad&&u.pass>u.ad,active:stamp(u.last)===today,return:Object.keys(u.days).length>1,lost:visitState(u,generatedAt).gap>=7,stuck:c.choice_view&&!u.choices,end:c.ending_view,send:u.interactions,failed:c.turn_fail||c.film_fail,paywall:c.paywall_view}[$('Behavior').value]
   })
-  $('Installs').innerHTML=table(['安装编号','活跃状态','构建','最近章节','近 7 日进入','选择','主动发送','收到回复','活跃天数','首次记录 UTC','最近活跃 UTC'],matches.map(u=>'<tr><td><button data-install="'+e(u.id)+'">'+e(u.id)+'</button></td>'+[visitState(u,generatedAt).label,u.build,u.chapter,u.week,u.choices,u.interactions,u.counts.replies||0,Object.keys(u.days).length,date(u.first),date(u.last)].map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>'),installs.length?'没有匹配的安装':'尚无新版安装记录。Build 88 仅上报匿名次数。')
+  $('Installs').innerHTML=table(['安装编号','活跃状态','构建','最近章节','型号 / 系统 / 设置地区 / 语言','观看分钟','最近停止位置','首付耗时（分）','近 7 日进入','选择','主动发送','收到回复','活跃天数','首次记录 UTC','最近活跃 UTC'],matches.map(u=>'<tr><td><button data-install="'+e(u.id)+'">'+e(u.id)+'</button></td>'+[visitState(u,generatedAt).label,u.build,u.chapter,device(u.device),min(u.ms),position(u.stop),u.paid?min(u.paid-u.first):"—",u.week,u.choices,u.interactions,u.counts.replies||0,Object.keys(u.days).length,date(u.first),date(u.last)].map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>'),installs.length?'没有匹配的安装':'尚无新版安装记录。Build 88 仅上报匿名次数。')
   $('Activity').replaceChildren()
   $('Installs').onclick=ev=>{
    const u=matches.find(x=>x.id===ev.target.closest('[data-install]')?.dataset.install)
@@ -78,10 +94,11 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
    const c=u.counts, r=visitState(u,generatedAt)
    select($('Installs'),ev.target.closest('button'))
    const profile=[['活跃状态',r.label],['构建号',u.build],['首次记录 UTC',date(u.first)],['最后活跃 UTC',date(u.last)],['近 7 / 30 日活跃天数',r.weekDays+' / '+r.monthDays],['最近章节',u.chapter],['进入次数',c.story_start||0],['回看次数',c.rewind||0],['选择页 / 选择', (c.choice_view||0)+' / '+u.choices],['结局展示',c.ending_view||0],['切换过的字幕',byDetail(u.languages)],['角色消息',byDetail(u.characters)],['私聊追问',c.privateAsks||0],['多人追问',c.groupAsks||0],['收到回复',c.replies||0],['对话失败',(c.film_fail||0)+(c.turn_fail||0)],['点数付费页',c.coinOffer||0],['结局付费页',c.endingOffer||0],...[1,3,7,30].map((n,i)=>['第 '+n+' 天',r.returns[i]])]
+   profile.unshift(['型号 / 系统 / 设置地区 / 语言',device(u.device)],['实际观看（分）',min(u.ms)],['最近播放记录',position(u.checkpoint)],['最近停止位置',position(u.stop)],['首付 UTC',date(u.paid)],['首付耗时（分）',u.paid?min(u.paid-u.first):'—'],['首付前观看章节',u.paid?Object.entries(u.chapters).filter(([,c])=>c.started<u.paid).map(([k])=>k).join('、')||'—':'—'],['首次广告奖励 UTC',date(u.ad)],['广告后订阅',u.ad&&u.pass>u.ad?'是':'未观察到'])
    $('Activity').innerHTML='<h3>安装 '+e(u.id)+' · 最近 90 天</h3>'+fields(profile)+
-    '<h4>章节进度</h4>'+grid('章节|开始|最高观看档位|选择|追问|结局',Object.entries(u.chapters).map(([k,v])=>[k,v.visits,v.watch?v.watch+' 秒':'—',v.choices,v.asks,v.ends]))+
-    '<h4>最近 30 条行为 · 按服务器接收顺序</h4>'+grid('时间 UTC|章节|行为|明细',u.recent.slice().reverse().map(([ms,k,n,v])=>[new Date(ms).toISOString().slice(0,19).replace('T',' '),k,names[n]||n,labels[v]||v]))+
-    '<details><summary>每日行为与选择路径</summary>'+grid('日期|进入|最高观看档位|选择路径（前 60 次）|主动发送|回复|失败|结局|最近活跃 UTC',Object.entries(u.days).reverse().map(([d,r])=>[d,r.opens,r.watch?r.watch+' 秒':'—',r.picks.join(' → ')||'—',r.chats,r.replies||0,r.failures||0,r.ends,date(r.last)]))+'</details>'
+    '<h4>章节进度</h4>'+grid('章节|开始|分钟|到达章末|最高观看档位|选择|追问|结局',Object.entries(u.chapters).map(([k,v])=>[k,v.visits,min(v.ms),v.finished?"是":"—",v.watch?v.watch+' 秒':'—',v.choices,v.asks,v.ends]))+
+    '<h4>最近 30 条行为 · 按服务器接收顺序</h4>'+grid('时间 UTC|章节|行为|明细',u.recent.slice().reverse().map(([ms,k,n,v])=>[new Date(ms).toISOString().slice(0,19).replace('T',' '),k,names[n]||({funnel:"转化",device:"设备",depth:"播放"})[n]||n,format(n,v)]))+
+    '<details><summary>每日行为与选择路径</summary>'+grid('日期|进入|分钟|最高观看档位|选择路径（前 60 次）|主动发送|回复|失败|结局|最近活跃 UTC',Object.entries(u.days).reverse().map(([d,r])=>[d,r.opens,min(r.ms),r.watch?r.watch+' 秒':'—',r.picks.join(' → ')||'—',r.chats,r.replies||0,r.failures||0,r.ends,date(r.last)]))+'</details>'
    $('Activity').scrollIntoView({block:'start'})
   }
  }
