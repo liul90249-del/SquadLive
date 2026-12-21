@@ -4,7 +4,7 @@ const $=id=>document.getElementById('dv'+id)
 const date=n=>n?new Date(n).toISOString().slice(0,16).replace('T',' '):'—'
 const product=k=>({pass_weekly:'周卡',pass_monthly:'月卡',pass_yearly:'年卡',unlock_endings:'永久结局'})[k]||k||'—'
 const names={story_start:'进入剧情',chapter_start:'章节开始',choice_view:'选择页',choice_select:'选择',ending_view:'结局',rewind:'回看',chapter_watch:'观看时长',chat_open:'打开对话',chat_send:'发言',chat_result:'回复',turn_complete:'完成对话',turn_fail:'对话失败',film_send:'剧情追问',film_result:'追问成功',film_fail:'追问失败',scene_start:'场景',paywall_view:'付费页',subtitle_change:'字幕切换',demo_unlock:'演示解锁'}
-const ids=['GoogleWarning','Alerts','Groups','Efficiency','Revenue','Paths','Growth','Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
+const ids=['GoogleWarning','Alerts','Groups','Efficiency','Revenue','Paths','Checks','Growth','Retention','Clock','Audience','Today','Business','Readers','Installs','Activity','Cards','Daily','Chapters','Events','List','Person','Scope','Sales','Totals','Google']
 let refreshTimer
 export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  clearTimeout(refreshTimer)
@@ -82,7 +82,7 @@ export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  grid('正式钱包|付费钱包|累计付费 USD|每钱包 LTV|每付费钱包 LTV',[valueStats(people,generatedAt)])+
  '<h3>AI 调用成本 · '+days+' 天</h3><p class="sub">全产品按供应商返回的 token 和标准单价估算，含测试和回退。DeepSeek 按高低峰显示范围。缺失用量和未知模型不计价，历史无记录不等于免费。</p>'+
  (data.usage?.length?grid('UTC|模型|响应|未缓存输入|缓存输入|输出|缺用量|已知成本 USD',data.usage):'<p>所选日期尚无模型用量记录。</p>')
- if(data.deviceChecks?.length)$('Paths').innerHTML+='<details open><summary>真机验收 · 测试数据不计入经营</summary>'+grid('最后接收 UTC|构建|型号|进入|播放段|观看秒数|选择|最近位置',data.deviceChecks.map(u=>[date(u.last),u.build,u.device?.model||'—',u.counts.story_start||0,u.counts.depth||0,((u.ms||0)/1000).toFixed(1),u.choices,position(u.checkpoint)]))+'</details>'
+ if(data.deviceChecks?.length)$('Checks').innerHTML='<details open><summary>真机验收 · 测试数据不计入经营</summary>'+grid('最后接收 UTC|构建|型号|进入|播放段|观看秒数|选择|最近位置',data.deviceChecks.map(u=>[date(u.last),u.build,u.device?.model||'—',u.counts.story_start||0,u.counts.depth||0,((u.ms||0)/1000).toFixed(1),u.choices,position(u.checkpoint)]))+'</details>'
  const labels={reward:'广告奖励',item:'购买商品',pass:'订阅',lucas:'卢卡斯',dante:'但丁',vivian:'薇薇安',private:'单聊',duo:'双人',now_private:'此刻私聊',now_group:'此刻群聊',cloud:'云端',past:'往事',sequel:'后续',ending:'结局',coins:'点数',none:'—',s10:'10 秒',s30:'30 秒',s60:'60 秒','zh-Hans':'简体中文','zh-Hant':'繁体中文',en:'英语',es:'西班牙语',ja:'日语',ko:'韩语'}
  const byDetail=m=>Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([k,v])=>(labels[k]||k)+' × '+v).join('、')||'未记录'
  const select=(parent,el)=>{for(const b of parent.querySelectorAll('button'))b.setAttribute('aria-pressed',String(el===b))}
