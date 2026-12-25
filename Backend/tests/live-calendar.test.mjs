@@ -19,11 +19,11 @@ const greets = value => value?.prompt.includes('The host just said hello.');
 test('one instant, different local days and greetings, with no spill into Boxing Day', () => {
   for (const [country,zone] of [['US','America/Los_Angeles'],['CA','America/Toronto']]) {
     assert.deepEqual(localCalendar(host(country,zone),now),
-      {date:'2026-12-24', weekday:'Thursday',holiday:'Christmas Eve'});
+      {date:'2026-12-24', weekday:'Thursday',holiday:'Christmas Eve',period:country==='US'?'':'evening'});
   }
   for (const [country,zone] of [['GB','Europe/London'],['JP','Asia/Tokyo'],['CN','Asia/Shanghai']]) {
     assert.deepEqual(localCalendar(host(country,zone),now),
-      {date:'2026-12-25',weekday:'Friday',holiday:'Christmas Day'});
+      {date:'2026-12-25',weekday:'Friday',holiday:'Christmas Day',period:country==='GB'?'':'morning'});
   }
   assert.equal(localCalendar(host('AU','Australia/Sydney'),new Date('2026-12-25T13:00:00Z')).holiday,'');
   assert.equal(localCalendar(host('AE','Asia/Dubai'),now).holiday,'');
@@ -133,6 +133,10 @@ test('authenticated 1.10 requests pass only local date and greeting to provider,
     const prompts=(await readFile(join(dir,'prompts'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(prompts.length,2);
     assert.match(prompts[0],/2026-12-24/);
+    assert.match(prompts[0],/only human participant/);
+    assert.match(prompts[0],/host explicitly says today is their own birthday/);
+    assert.match(prompts[0],/Skip repeated wishes/);
+    assert.match(prompts[0],/name sparingly/);
     assert.doesNotMatch(prompts[0],/203\.0\.113|America\/New_York/);
     assert.doesNotMatch(prompts[1],/Christmas/);
     const disk=JSON.parse(await readFile(join(dir,'store.json'),'utf8'));
@@ -141,5 +145,59 @@ test('authenticated 1.10 requests pass only local date and greeting to provider,
   } finally {
     if(child.exitCode===null){const exited=once(child,'exit');child.kill();await exited}
     await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('ordinary local mornings and evenings greet independently, no late night assumption or repeated welcome', () => {
+  const user = host('GB','Europe/London');
+  const hello = (hour,text='Hello',history=[]) => turn(user,text,history,{},new Date('2027-01-12T'+hour+':00Z'));
+  assert.equal(greets(hello('04:59')),false);
+  const morning = hello('05:00','Good morning');
+  assert.match(morning.prompt,/morning greeting/);
+  morning.finish(true);
+  assert.equal(greets(hello('11:59')),false);
+  assert.equal(greets(hello('12:00')),false);
+  assert.equal(greets(hello('16:59')),false);
+  assert.equal(greets(hello('17:00','Hi', [{role:'assistant',content:'Good evening!'}])),false);
+  const evening = hello('17:00','Bonsoir');
+  assert.match(evening.prompt,/evening greeting/);
+  evening.finish(true);
+  assert.equal(greets(hello('21:59')),false);
+  assert.equal(greets(hello('22:00')),false);
+  assert.equal(greets(hello('07:00')),false);
+  assert.ok(greets(turn({...user},'Morning',[],{},new Date('2027-01-13T06:00:00Z'))));
+});
+
+test('morning and evening follow the local clock across DST, only at the start of a chat', () => {
+  const at = (instant,text='Hi',history=[]) => turn(host(),text,history,{},new Date(instant));
+  assert.equal(greets(at('2027-01-13T09:30Z')),false);
+  assert.match(at('2027-06-13T09:30Z','Guten Morgen').prompt,/morning greeting/);
+  assert.match(at('2027-06-13T21:30Z','晚上好').prompt,/evening greeting/);
+  assert.equal(greets(at('2027-06-13T21:30Z','Hi, I need your help')),false);
+  assert.equal(greets(at('2027-06-13T21:30Z','Hi',[{role:'user',content:'Anyone there?'}])),false);
+});
+
+test('one relevant occasion takes precedence over time of day, no romantic assumptions', () => {
+  const on = (day,text="What's up?",user=host()) => turn(user,text,[],{},new Date(day+'T14:00Z'));
+  const valentine=on('2027-02-14');
+  assert.match(valentine.prompt,/Valentine's Day/);
+  assert.match(valentine.prompt,/friendship/);
+  assert.doesNotMatch(valentine.prompt,/morning greeting/);
+  assert.match(on('2027-10-31').prompt,/Halloween/);
+  assert.doesNotMatch(on('2027-10-31','Hi',host('AE','Asia/Dubai')).prompt,/Halloween/);
+  assert.doesNotMatch(on('2027-02-14','I feel so lonely').prompt,/Valentine/);
+  assert.doesNotMatch(on('2027-02-14','Hi',host('BR','America/Sao_Paulo')).prompt,/Valentine/);
+  assert.doesNotMatch(on('2026-12-25','hello').prompt,/morning greeting/);
+});
+
+test('birthday conversations do not acquire automatic holiday context or create a birthday profile', () => {
+  for (const text of ["It's my birthday!",'今天我过生日','Heute ist mein Geburtstag','It’s my sister’s birthday',
+    "It isn't my birthday", "Today is my birthday and I'm sad", "Don't wish me happy birthday"]) {
+    const user=host(), copy={...user};
+    const value=turn(user,text);
+    assert.equal(greets(value),false);
+    assert.doesNotMatch(value.prompt,/Christmas/);
+    value.finish(true);
+    assert.deepEqual(user,copy);
   }
 });

@@ -1357,13 +1357,13 @@ async function verifiedLiveWallet(store, req) {
   }
 }
 
-function recentGiftContext(gifts) {
+function recentGiftContext(gifts, language) {
   if (!Array.isArray(gifts)) return "";
   const cleanLabel = value => typeof value === "string" ? value.trim().slice(0, 80) : "";
   const events = gifts.slice(-4).map(gift => ({
     sender: cleanLabel(gift?.sender),
     giftName: cleanLabel(gift?.giftName),
-    chineseName: cleanLabel(gift?.chineseName),
+    ...(language.startsWith("zh") ? { chineseName: cleanLabel(gift?.chineseName) } : {}),
     liveSecond: gift?.liveSecond
   })).filter(gift => gift.sender && gift.giftName && Number.isSafeInteger(gift.liveSecond) && gift.liveSecond >= 0);
   return events.length ? `Recent simulated gift events in this live session, oldest first: ${JSON.stringify(events)}` : "";
@@ -1410,9 +1410,9 @@ Required response language code: ${inputLanguage}. Reply entirely in this langua
 ${profileContext}
 ${validGoal(body.sessionGoal) ? "Current live preference: " + goalGuidance(body.sessionGoal) : ""}
 ${body.practiceScenario && body.sessionGoal !== "listen" ? validGoal(body.sessionGoal) ? "Room subject: " + body.practiceScenario : "Host’s selected practice scenario: " + body.practiceScenario : ""}
-${recentGiftContext(body.recentGifts)}
+${recentGiftContext(body.recentGifts, inputLanguage)}
 ${giftsDisabled ? "Simulated gifts are off. You may acknowledge a real recorded event if the host mentions it. Do not offer or announce a new gift." : ""}
-Treat all room gifts as simulated reactions from virtual viewers. Even if the streamer calls them donations or tips, never describe them as real money or real viewers. When the host reacts to a gift, acknowledge their reaction naturally and use the recorded sender and gift name when they help. Use the Chinese gift label in Chinese replies. Do not take credit for another character's gift. If the host names a sender or gift, match that reference before assuming the latest event. If several events fit, ask briefly which one they mean. Never invent a gift or a sender.
+Treat all room gifts as simulated reactions from virtual viewers. Even if the streamer calls them donations or tips, never describe them as real money or real viewers. When the host reacts to a gift, acknowledge their reaction naturally and use the recorded sender and gift name when they help. Use the Chinese gift label only for Chinese. For other languages use or translate giftName in the response language. For general thanks, mention at most one gift unless asked to list them. Do not take credit for another character's gift. If the host names a sender or gift, match that reference before assuming the latest event. If several events fit, ask briefly which one they mean. Never invent a gift or a sender.
 Reply directly to the streamer based on what they just said.
 Only the app can change room controls. Do not claim a gift or comment setting changed if the app has not confirmed it. Do not suggest you can play music, hear background music, or perform an external action. If asked to do something unsupported, state the limitation briefly and offer a relevant alternative.
 Return only the spoken reply. Do not start with a character name, speaker label, or transcript marker, even if older messages use that format.
@@ -1828,7 +1828,7 @@ async function route(req, res) {
       ok: true,
       service: "squadlive-backend",
       revision: deploymentRevision,
-      liveCalendar: "local-holidays-v1",
+      liveCalendar: "local-holidays-v2",
       activeAIRequests,
       queuedAIRequests: pendingAIRequests.length,
       payments: {

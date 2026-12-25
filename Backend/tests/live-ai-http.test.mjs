@@ -41,10 +41,12 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     }
     if (text === '你看我戴着眼镜吗') {
       if (!body.messages[0].content.includes('Required response language code: zh-Hans')) throw Error('Ignored Chinese transcript');
+      if (!body.messages[0].content.includes('玫瑰花束')) throw Error('Missing Chinese gift label');
       if (!body.messages[0].content.includes('eyewear observation: glasses likely')) throw Error('Missing eyewear observation');
     } else if (text === 'First question after opening') {
       if (!body.messages[0].content.includes('selected practice scenario: Creator Q&A')) throw Error('Missing opening scenario');
-      if (!body.messages[0].content.includes('"sender":"Emma","giftName":"Rose Bouquet","chineseName":"玫瑰花束","liveSecond":17')) throw Error('Missing observed gift event');
+      if (!body.messages[0].content.includes('"sender":"Emma","giftName":"Rose Bouquet","liveSecond":17')) throw Error('Missing observed gift event');
+      if (body.messages[0].content.includes('玫瑰花束')) throw Error('Chinese gift label leaked into English reply context');
       if (body.messages[0].content.includes('Unrecorded Gift')) throw Error('Invalid gift event was read as room context');
       if (!body.messages[0].content.includes('"likely objects or scene: mug 42%"')) throw Error('Missing current camera observation');
       if (!body.messages[0].content.includes('Simulated gifts are off.')) throw Error('Missing room gift preference');
@@ -166,6 +168,7 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
       assert.equal(result.data.coinBalance, 280);
     }
     const mismatch = await send({ roundId: randomUUID(), text: '你看我戴着眼镜吗',
+      recentGifts: [{sender:'Emma', giftName:'Rose Bouquet', chineseName:'玫瑰花束', liveSecond:17}],
       inputLanguage: 'en', automaticCoinPrice: 10, sceneContext: 'eyewear observation: glasses likely' });
     assert.equal(mismatch.data.reason, 'language_mismatch');
     assert.match(mismatch.data.answer, /[\u3400-\u9fff]/u);
