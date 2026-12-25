@@ -5,6 +5,7 @@ import {storyService} from "./storychat.mjs";
 import { sharePost, proofSummary, rewardSchedule, postKey, reviewAward } from "./share-post.mjs";
 import { sessionMetadata, validGoal, goalGuidance } from "./live-goals.mjs";
 import { interactionEvent, liveInteractionReport } from "./live-interaction-report.mjs";
+import { beginCalendarTurn } from "./live-calendar.mjs";
 import { createLiveAIRounds, liveAIRoundPolicy } from "./live-ai-rounds.mjs";
 import { recordForeground, userActivityReport } from "./user-activity.mjs";
 import { createSandBusPlayers, sandBusPlayersReport } from './sandbus-players.mjs';
@@ -1533,15 +1534,14 @@ function liveFrameJPEG(value) {
   return value;
 }
 
-async function callDeepSeek(body) {
-  const history = conversationHistory(body);
+async function callDeepSeek(body, history, calendar) {
   const speakerNames = history.filter((item) => item.role === "assistant").map((item) => item.speaker || null);
   const speakerContext = speakerNames.some(Boolean)
     ? "\n\nSpeakers of past assistant turns, in order (null means unspecified): " + JSON.stringify(speakerNames)
     : "";
   const result = await requestLiveCompletion({
     messages: [
-      { role: "system", content: deepSeekSystemPrompt(body) + "\n\n" + liveConversationRules + speakerContext },
+      { role: "system", content: deepSeekSystemPrompt(body) + "\n\n" + liveConversationRules + speakerContext + (calendar ? "\n" + calendar.prompt : "") },
       ...history.map(({ role, content }) => ({ role, content })),
       { role: "user", content: String(body.text || "").slice(0, 4000) }
     ],
@@ -1589,11 +1589,15 @@ async function completeLiveAIReply(store, user, body, req) {
   recordDailyActiveUser(store, user?.id);
 
   let result;
+  const history = conversationHistory(body);
+  const calendar = beginCalendarTurn(user, body, history);
   try {
-    result = await runQueuedAIRequest(() => callDeepSeek(body));
+    result = await runQueuedAIRequest(() => callDeepSeek(body, history, calendar));
   } catch (error) {
     if (error.status === 503) recordDailyMetric(store, "aiQueueRejected");
     throw error;
+  } finally {
+    calendar?.finish(Boolean(result?.answer && ["openai", "deepseek"].includes(result.source)));
   }
 
   const latencyMs = Date.now() - requestStartedAt;
@@ -1824,6 +1828,7 @@ async function route(req, res) {
       ok: true,
       service: "squadlive-backend",
       revision: deploymentRevision,
+      liveCalendar: "local-holidays-v1",
       activeAIRequests,
       queuedAIRequests: pendingAIRequests.length,
       payments: {
