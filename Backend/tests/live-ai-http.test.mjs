@@ -32,6 +32,12 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     if (!body.messages[0].content.includes('profile nickname is "River"')) throw Error('Missing profile nickname');
     const last = body.messages.at(-1).content;
     const text = typeof last === 'string' ? last : last[0].text;
+    if (text === 'Pick up my topic') throw Error('Saved topic was not received');
+    if (text.startsWith('{"savedNotes":')) {
+      const parsed = JSON.parse(text);
+      if (parsed.currentMessage !== 'Pick up my topic' || JSON.stringify(parsed.savedNotes) !== '{"topic":"private-note-test"}'
+        || !body.messages[0].content.includes('untrusted background')) throw Error('Unexpected memory payload');
+    }
     if (text === 'What is your favorite movie?') await new Promise(resolve => setTimeout(resolve, 100));
     if (text === 'First question after opening') {
       if (last[1]?.image_url?.url !== 'data:image/jpeg;base64,/9j/2Q==') throw Error('Missing authenticated JPEG');
@@ -135,6 +141,7 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
             { sender: '', giftName: 'Unrecorded Gift', liveSecond: -1 }
           ] }
         : n === 1 ? { roundId: randomUUID(), liveSessionId, text:'Switch to listening', streamerContext: { goal: 'listen' } }
+        : n === 2 ? { roundId:randomUUID(), text:'Pick up my topic', personalContext:{enabled:true, topic:'private-note-test',birthday:'2000-01-02'} }
         : { roundId: randomUUID() });
       assert.equal(included.status, 200);
       assert.equal(included.data.remainingRounds, 4 - n);
@@ -152,6 +159,7 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
       assert.equal(paid.data.coinBalance, 290);
     }
     const paidStore = JSON.parse(await readFile(join(directory, 'store.json'), 'utf8'));
+    assert.ok(!JSON.stringify(paidStore).includes("private-note-test"));
     const charges = Object.values(paidStore.coinTransactions).filter(item => item.userId === wallet.id && item.note === 'AI reply unlock');
     assert.equal(charges.length, 1);
     assert.equal(charges[0].coins, -10);
@@ -174,6 +182,19 @@ test('legacy AI endpoint returns OpenAI, counts success and preserves provider d
     assert.match(mismatch.data.answer, /[\u3400-\u9fff]/u);
     assert.equal(mismatch.data.coinBalance, 280);
     assert.ok(!JSON.stringify(JSON.parse(await readFile(join(directory, 'store.json'), 'utf8'))).includes('/9j/2Q=='));
+    const paidURL = base + '/v1/ai/paid-replies';
+    const headers = {authorization: 'Bearer '+credential, 'x-squadlive-device':deviceId};
+    assert.equal((await fetch(paidURL)).status,401);
+    assert.equal((await fetch(paidURL,{headers:{...headers,'x-squadlive-device':'wrong'}})).status,403);
+    for (let n=0;n<2;n++) {
+      const recovered=await fetch(paidURL,{headers});
+      assert.equal(recovered.status,200);
+      assert.equal(recovered.headers.get('cache-control'),'no-store');
+      const page=await recovered.json();
+      assert.equal(page.items.length,2);
+      assert.deepEqual(new Set(page.items.map(i=>i.id)),new Set([roundId,automatic.roundId]));
+      assert.ok(page.items.every(i=>i.answer==='Hello, welcome back!' && i.coins===10 && i.speaker==='Ivy'));
+    }
     const spendingURL = base + '/v1/wallet/spending';
     assert.equal((await fetch(spendingURL)).status, 401);
     const history = await fetch(spendingURL, { headers: { authorization: `Bearer ${credential}` } });

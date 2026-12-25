@@ -89,7 +89,9 @@ export function createLiveAIRounds({ complete, spend, save, isPremium, now = Dat
       return locked(payApproved ? "insufficient_round_coins" : "authorize_round");
     }
     account.firstPracticeDay ||= day;
-    account.rounds[id] = { signature, day, result: { answer: result.answer, source: result.source, model: result.model, chargedCoins } };
+    account.rounds[id] = { signature, day,
+      ...(chargedCoins && typeof body.listener?.name === "string" ? {speaker:body.listener.name.trim().slice(0,40)} : {}),
+      result: { answer: result.answer, source: result.source, model: result.model, chargedCoins } };
     await save(store);
     return response(account.rounds[id].result);
   }

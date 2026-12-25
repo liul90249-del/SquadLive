@@ -80,7 +80,7 @@ export function beginCalendarTurn(user, body, history, now = new Date()) {
   const {date,weekday,holiday,period} = calendar;
   const lastKey = holiday ? "liveGreetingDate" : period === "morning" ? "liveMorningDate" : "liveEveningDate";
   const alreadyWelcomed = history.some(turn => turn.role === "user" ||
-    /christmas|new year|thanksgiving|canada day|fourth of july|halloween|valentine|good morning|good evening|平安夜|圣诞|聖誕|新年|万圣|萬聖|情人节|情人節|早上好|晚上好/i.test(turn.content));
+    /happy birthday|生日快乐|生日快樂|christmas|new year|thanksgiving|canada day|fourth of july|halloween|valentine|good morning|good evening|平安夜|圣诞|聖誕|新年|万圣|萬聖|情人节|情人節|早上好|晚上好/i.test(turn.content));
   const greet = Boolean((holiday || period) && /^[A-Z]{2}$/.test(user.networkCountryCode) &&
     !pending.has(user) && user[lastKey] !== date &&
     user.liveGreetingDate !== date && !alreadyWelcomed && !body.frameJPEG &&
