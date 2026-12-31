@@ -1661,6 +1661,8 @@ const purgeStoryActivity=()=>Promise.all([expireInstalls(dataDir),expireInstalls
 purgeStoryActivity()
 setInterval(purgeStoryActivity,3600000).unref()
 const dramaPool=priorityPool()
+import {mediaLinks,videoProbe} from './story-media.mjs'
+const dramaMedia=mediaLinks()
 const walletForDrama=storyWallet(dataDir,undefined,undefined,dramaPool)
 const drama=storyService(dataDir,undefined,undefined,undefined,dramaPool);
 async function route(req, res) {
@@ -1672,6 +1674,16 @@ async function route(req, res) {
     const txt=await readFile(join(__dirname,'darkvow-app-ads.txt'))
     res.writeHead(200,{'content-type':'text/plain; charset=utf-8','content-length':txt.length,'cache-control':'public, max-age=300'})
     return res.end(req.method==='HEAD'?undefined:txt)
+  }
+  if(req.method==='GET' && url.pathname==='/v1/admin/products/storychat/media-check'){
+    if(!requireAdmin(req,res))return
+    if(!allowWebReturnRequest(req,'storychat-media-check'))return jsonResponse(res,429,{error:'Slow down'})
+    return jsonResponse(res,200,await videoProbe())
+  }
+  if(req.method==='POST' && url.pathname==='/v1/storychat/media'){
+    if(!allowWebReturnRequest(req,'storychat-media'))return jsonResponse(res,429,{error:'Slow down'})
+    const result=await dramaMedia(await readJSON(req,32768))
+    return jsonResponse(res,result.status,result.body)
   }
   if(req.method==='POST' && ['/v1/storychat/wallet','/v1/storychat/apple/sandbox','/v1/storychat/apple/production'].includes(url.pathname)){
     const notice=!url.pathname.endsWith('/wallet')

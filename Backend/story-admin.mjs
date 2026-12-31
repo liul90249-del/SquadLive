@@ -8,6 +8,15 @@ const ids=['GoogleWarning','Alerts','Groups','Efficiency','Revenue','Paths','Che
 let refreshTimer
 export async function loadStory({api,escapeHTML:e,table,metricCard,current}){
  clearTimeout(refreshTimer)
+ $('Probe').onclick=async()=>{
+   $('Probe').disabled=true
+   $('ProbeStatus').textContent='正在检查…'
+   try{
+    const result=await api('/v1/admin/products/storychat/media-check')
+    $('ProbeStatus').textContent=({ready:'私有签名通过，测试 MP4 可分段读取',disabled:'尚未配置只读凭证',missing:'暂未找到测试片',invalid:'文件头异常'})[result.state]||'读取失败，请检查授权和文件路径'
+   }catch{ $('ProbeStatus').textContent='请求失败，请稍后重试' }
+   finally{ $('Probe').disabled=false }
+ }
  const days=$('Days').value
  for(const id of ids) $(id).replaceChildren()
  $('Segment').onchange=$('Behavior').onchange=$('Find').oninput=$('Installs').onclick=null

@@ -817,6 +817,9 @@
         <div class="panel table-scroll" id="dvInsights">
           <h2>用户分层与经营</h2><div id="dvGroups"></div><div id="dvRevenue"></div><div id="dvEfficiency"></div>
           <div id="dvPaths"></div><div id="dvChecks"></div>
+          <details><summary>视频存储检查</summary>
+          <p>只检查测试视频的私有签名和分段读取，每次手动检查请求 32 字节。</p>
+          <button type="button" id="dvProbe">检查视频存储</button> <span role="status" id="dvProbeStatus"></span></details>
         </div>
         <div class="panel table-scroll" id="dvGrowth"></div>
         <div class="panel" id="dvViewers"><h2>观看用户 · 按随机安装编号</h2>
