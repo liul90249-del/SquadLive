@@ -72,3 +72,29 @@ test('only admit the signed edge after 403 without type A and a valid signed 206
  assert.ok(url.startsWith(calls[0]+'&auth_key='))
  assert.equal(new URL(url).hostname,'dvmedia.dailyme.help')
 })
+test('cold sandbox playlist does not wait for edge or leak a signed CDN target',async()=>{
+ const {fastTarget}=await import('../story-hls.mjs?nonblocking')
+ const cfg={...env,DV_CDN_HOST:'dvmedia.dailyme.help',DV_CDN_KEY:'dummy-key-for-testing',DV_CDN_READY:'sandbox'}
+ const slow=()=>new Promise(()=>{})
+ const url=await fastTarget(cfg,client,'1',540,now,60,slow)
+ assert.equal(new URL(url).hostname,'darkvow-video.oss-us-west-1.aliyuncs.com')
+})
+test('compare cold, repeat and direct for fixed signed ranges without exposing URLs',async()=>{
+ const {firstSegments}=await import('../story-hls.mjs?paired')
+ const cfg={...env,DV_CDN_HOST:'dvmedia.dailyme.help',DV_CDN_KEY:'dummy-key-for-testing',DV_CDN_READY:'sandbox'}
+ const urls=[]
+ const rows=await firstSegments(cfg,client,async(url,opts)=>{
+  urls.push(url)
+  const n=Number(opts.headers.Range.split('-')[1])+1
+  const bytes=new Uint8Array(n);bytes[0]=71
+  return new Response(bytes,{status:206,headers:{'content-range':'bytes 0-'+(n-1)+'/999999'}})
+ })
+ assert.equal(urls.length,12)
+ for(let i=0;i<12;i+=3){
+  assert.equal(urls[i],urls[i+1])
+  assert.equal(new URL(urls[i+2]).hostname,'darkvow-video.oss-us-west-1.aliyuncs.com')
+ }
+ assert.equal(rows.length,4)
+ assert.ok(rows.every(r=>r.valid))
+ assert.ok(!JSON.stringify(rows).includes('?'))
+})

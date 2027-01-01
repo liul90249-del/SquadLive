@@ -42,7 +42,7 @@ export async function playlist(url,env,oss,now=Math.floor(Date.now()/1000)){
    lines.push('#EXT-X-STREAM-INF:BANDWIDTH='+v.peak+',AVERAGE-BANDWIDTH='+v.mean+',RESOLUTION='+w+'x'+w*16/9+',FRAME-RATE=29.970,CODECS="avc1.4d401f,mp4a.40.2"',w+'.m3u8?expires='+exp+'&sig='+sig)
   }
  }else{
-  const target=await playableTarget(env,oss,id,Number(variant),now,exp-now)
+  const target=await fastTarget(env,oss,id,Number(variant),now,exp-now)
   lines.push('#EXT-X-TARGETDURATION:2','#EXT-X-MEDIA-SEQUENCE:0','#EXT-X-PLAYLIST-TYPE:VOD')
   let pos=0
   times.forEach((t,i)=>{
@@ -56,7 +56,7 @@ export async function playlist(url,env,oss,now=Math.floor(Date.now()/1000)){
 }
 
 // Bounded, fixed-path sandbox check. No client-supplied target or credential logging.
-let lastProbe
+let lastProbe,edgeSlow=false
 export function firstSegments(env,oss,request=globalThis.fetch){
  if(lastProbe)return lastProbe
  lastProbe=(async()=>{
@@ -66,15 +66,25 @@ export function firstSegments(env,oss,request=globalThis.fetch){
    if(len>600000) continue
    try{
     const target=await segmentURL(env,oss,id,540,Math.floor(Date.now()/1000),120)
-    const start=performance.now()
-    const r=await request(target,{headers:{Range:'bytes=0-'+(len-1)},redirect:'error',signal:AbortSignal.timeout(6500)})
-    const headersMs=Math.round(performance.now()-start)
-    if(r.status!==206||!r.headers.get('content-range')?.startsWith('bytes 0-'+(len-1)+'/')){
-     await r.body?.cancel();rows.push({id,status:r.status});continue
+    const sample=async target=>{
+     const start=performance.now()
+     const r=await request(target,{headers:{Range:'bytes=0-'+(len-1)},redirect:'error',signal:AbortSignal.timeout(6500)})
+     const headersMs=Math.round(performance.now()-start)
+     if(r.status!==206||!r.headers.get('content-range')?.startsWith('bytes 0-'+(len-1)+'/')){
+      await r.body?.cancel();return {id,status:r.status}
+     }
+     const data=new Uint8Array(await r.arrayBuffer())
+     return {id,via:new URL(target).hostname,headersMs,segmentMs:Math.round(performance.now()-start),status:r.status,valid:data.length===len&&data[0]===71,cache:/^HIT/i.test(r.headers.get('x-cache')||'')?'hit':'unknown'}
     }
-    const data=new Uint8Array(await r.arrayBuffer())
-    rows.push({id,via:new URL(target).hostname,headersMs,segmentMs:Math.round(performance.now()-start),status:r.status,valid:data.length===len&&data[0]===71})
-   }catch {rows.push({id,status:0})}
+    const cold=await sample(target)
+    rows.push(cold)
+    if(cold.valid&&cold.via==='dvmedia.dailyme.help'){
+     if(cold.segmentMs>900)edgeSlow=true
+     const direct=await oss.signatureUrlV4('GET',120,{},prefix.slice(1)+id+'-540.ts')
+     const [repeat,origin]=await Promise.all([target,direct].map(t=>sample(t).catch(()=>({id,status:0}))))
+     console.log('DV_HLS_PAIR',JSON.stringify({id,repeat,origin}))
+    }
+   }catch {if(rows.at(-1)?.id!==id)rows.push({id,status:0})}
   }
   return rows
  })()
@@ -91,7 +101,7 @@ export async function playableTarget(env,oss,id,w,now,ttl,request=globalThis.fet
   edgeCheck=(async()=>{
    const unsigned=url.slice(0,url.lastIndexOf('&auth_key='))
    const test=async target=>{
-    const response=await request(target,{redirect:'error',headers:{Range:'bytes=0-187'},signal:AbortSignal.timeout(2000)})
+    const response=await request(target,{redirect:'error',headers:{Range:'bytes=0-187'},signal:AbortSignal.timeout(550)})
     if(response.status!==206||response.headers.get('content-length')!=='188'){
      await response.body?.cancel()
      return response.status===403?'denied':'invalid'
@@ -104,4 +114,22 @@ export async function playableTarget(env,oss,id,w,now,ttl,request=globalThis.fet
  }
  if(await edgeCheck)return url
  return oss.signatureUrlV4('GET',ttl,{},prefix.slice(1)+id+'-'+w+'.ts')
+}
+
+// A slow or untested edge must never hold up the first playlist. Probe in
+// the background and admit only after both access checks finish promptly.
+let decision,checked=0
+export async function fastTarget(env,oss,id,w,now,ttl,request=globalThis.fetch){
+ const direct=()=>oss.signatureUrlV4('GET',ttl,{},prefix.slice(1)+id+'-'+w+'.ts')
+ if(edgeSlow||env.DV_CDN_READY!=='sandbox'||env.DV_CDN_HOST!=='dvmedia.dailyme.help'||!env.DV_CDN_KEY||ttl<5)return direct()
+ if(!decision||Date.now()-checked>300000){
+  const state={ready:false}
+  decision=state
+  checked=Date.now()
+  playableTarget(env,oss,id,w,now,ttl,request).then(url=>{
+   state.ready=new URL(url).hostname==='dvmedia.dailyme.help'
+   console.log('DV_HLS_ROUTE',state.ready?'edge-ready':'origin-only')
+  }).catch(()=>{})
+ }
+ return decision.ready?segmentURL(env,oss,id,w,now,ttl):direct()
 }
