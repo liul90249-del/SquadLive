@@ -190,6 +190,7 @@ function showDetail(kind,id) {
       ['网络组织',u.networkOrganization||'未解析'],['运营商',u.networkISP||'未解析'],['ASN',u.networkASN||'未解析'],
       ['时区',u.networkTimezone||'未解析'],['净实付订单数',u.paidOrders],['邀请码',u.bindingCode||'无']
     ];
+    if(data.product==='squadlive') values.push(['解析来源',u.networkSource||'未完成'],['计划重试 UTC',u.networkRetryAt?time(new Date(u.networkRetryAt).toISOString()):'无']);
     if(data.product==='cleaner')values.push(['有过清理',u.hasCompletedCleanup===true?'是':u.hasCompletedCleanup===false?'尚无成功记录':'历史版本未采集'],['首次清理 UTC',u.firstCleanupAt?time(u.firstCleanupAt):'未记录']);
   } else {
     const o=data.orders.find(o=>o.transactionId===id);if(!o)return;

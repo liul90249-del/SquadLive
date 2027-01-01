@@ -867,6 +867,12 @@
         <div class="panel" id="productMarketingPanel"><div id="productMarketing"></div></div>
         <div class="panel"><div class="panel-head"><h2>已观察到的商品价格</h2><span class="sub">来自苹果已验证订单；不是 App Store 当前定价</span></div><div id="productPrices"></div></div>
       </section>
+      <footer id="squadNetworkCredits" class="sub" hidden>备用网络数据来自
+        <a href="https://db-ip.com" rel="noreferrer">DB-IP</a>、
+        <a href="https://www.routeviews.org" rel="noreferrer">Route Views</a> 和
+        <a href="https://www.nro.net" rel="noreferrer">NRO</a>（<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>），
+        由 <a href="https://github.com/sapics/ip-location-db" rel="noreferrer">IP Location DB</a> 整理。国家按 IP 估算，备用库不提供城市。
+      </footer>
     </main>
   </div>
 
@@ -917,6 +923,7 @@
     productPicker.onchange = () => {
       state.product = productPicker.value;
       localStorage.setItem("squadlive.adminProduct", state.product);
+      document.getElementById("squadNetworkCredits").hidden = state.product !== 'squadlive';
       document.getElementById("squadNav").style.display = state.product === "squadlive" ? "" : "none";
       if (state.product === "squadlive") switchSection("overview");
       else {
@@ -1387,6 +1394,8 @@
               <div>ASN：<strong>${escapeHTML(data.user.networkASN || "-")}</strong></div>
               <div>Apple 审核网络线索：${window.squadIPBadge(data.user)}</div>
               ${data.user.networkLookupStatus === 'failed' && data.user.networkLookupError ? '<div>解析失败原因：<strong id="squadIPReason">' + escapeHTML(data.user.networkLookupError) + '</strong></div>' : ''}
+              ${data.user.networkSource ? '<div>解析来源：<strong>' + escapeHTML(data.user.networkSource) + '</strong></div>' : ''}
+              ${data.user.networkRetryAt ? '<div>计划重试（本地时间）：' + time(new Date(data.user.networkRetryAt).toISOString()) + '</div>' : ''}
               <div>IP 更新时间：<strong>${time(data.user.lastIPSeenAt)}</strong></div>
               <div>金币数量：<strong>${data.user.coins}</strong></div>
               <div>已开始直播：<strong>${data.user.liveSessionsStarted || 0} 场</strong></div>

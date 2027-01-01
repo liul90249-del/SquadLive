@@ -1,3 +1,4 @@
+import {createSquadLookup, squadDue, retryLater} from './squad-ip.mjs';
 import {todayStats} from './story-today.mjs'
 import {activityReport,expireInstalls} from './story-activity.mjs'
 import {wallets,summarize} from './story-operations.mjs'
@@ -547,15 +548,19 @@ function applyNetworkDetails(user, address, details) {
   }
 }
 
-async function lookupIPAddress(address) {
-  const cached = ipLookupCache.get(address);
+async function lookupIPAddress(address, cache = ipLookupCache) {
+  const cached = cache?.get(address);
   if (cached && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached.details;
   const endpoint = `${ipGeolocationBaseURL.replace(/\/$/, "")}/${encodeURIComponent(address)}`;
   const response = await fetch(endpoint, {
     headers: { accept: "application/json", "user-agent": "SquadLive-Backend/1.0" },
     signal: AbortSignal.timeout(3500)
   });
-  if (!response.ok) throw new Error(`IP lookup returned HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(`IP lookup returned HTTP ${response.status}`);
+    error.retryAfter = response.headers.get('retry-after');
+    throw error;
+  }
   const payload = await response.json();
   if (payload.success === false) throw new Error(payload.message || "IP lookup failed");
   const details = {
@@ -569,14 +574,58 @@ async function lookupIPAddress(address) {
     isp: String(payload.connection?.isp || payload.isp || ""),
     domain: String(payload.connection?.domain || payload.domain || "")
   };
-  ipLookupCache.set(address, { cachedAt: Date.now(), details });
+  cache?.set(address, { cachedAt: Date.now(), details });
   return details;
 }
+
+const squadResolver = createSquadLookup(address => lookupIPAddress(address, null));
+const squadJobs = new WeakMap();
+function refreshSquadNetwork(store, user, address) {
+  const previous = squadJobs.get(user);
+  if (previous?.address === address) return previous.promise;
+  user.networkLookupStatus = 'pending';
+  const current = () => store.users[user.id] === user && user.lastIPAddress === address && squadJobs.get(user) === job;
+  const job = {address};
+  squadJobs.set(user,job);
+  job.promise = squadResolver.lookup(store,address).then(details => {
+    if (!current()) return;
+    applyNetworkDetails(user,address,details);
+    user.squadNetworkSource = details.source;
+    delete user.squadRetryAt;
+    delete user.squadRetries;
+    return saveStore(store);
+  }).catch(async error => {
+    if (!current()) return;
+    user.networkLookupError = user.networkLookupStatus === 'complete'
+      ? 'ip_result_save_failed' : String(error.message || 'Lookup failed').slice(0,160);
+    user.networkLookupStatus = 'failed';
+    user.networkUpdatedAt = new Date().toISOString();
+    retryLater(user);
+    await saveStore(store);
+  }).finally(() => {
+    if (squadJobs.get(user) === job) squadJobs.delete(user);
+  });
+  return job.promise;
+}
+
+async function retrySquadNetworks() {
+  if (!ipGeolocationEnabled) return;
+  const store = await getStore();
+  const due = Object.values(store.users).filter(user =>
+    ['failed','pending'].includes(user.networkLookupStatus) && !squadJobs.has(user)
+    && squadDue(user) && !isPrivateIPAddress(user.lastIPAddress));
+  for (const user of due.slice(0, 3)) scheduleIPAddressLookup(store,user,user.lastIPAddress);
+}
+setInterval(() => retrySquadNetworks().catch(() => console.error('SquadLive IP retry unavailable')),60000).unref();
 
 function scheduleIPAddressLookup(store, user, address) {
   if (!address) return;
   if (!ipGeolocationEnabled || isPrivateIPAddress(address)) {
     user.networkLookupStatus = ipGeolocationEnabled ? 'private_ip' : 'disabled';
+    return;
+  }
+  if (store.users?.[user.id] === user) {
+    if (squadDue(user)) refreshSquadNetwork(store,user,address).catch(() => console.error('SquadLive IP save failed'));
     return;
   }
   if (user.networkLookupStatus === 'failed' && user.networkUpdatedAt
@@ -621,6 +670,11 @@ function recordUserNetwork(store, user, req) {
   if (!address) return;
   const now = new Date().toISOString();
   if (user.lastIPAddress !== address) {
+    if (store.users?.[user.id] === user) {
+      delete user.squadRetryAt;
+      delete user.squadRetries;
+      delete user.squadNetworkSource;
+    }
     for (const field of ['networkCountryCode','networkCountry','networkRegion','networkCity','networkTimezone','networkASN','networkOrganization','networkISP','networkDomain','networkLookupError']) user[field] = '';
     user.possibleAppleNetwork = false;
     user.networkLookupStatus = 'pending';
@@ -645,7 +699,7 @@ function recordUserNetwork(store, user, req) {
 
 function backfillUserNetworks(store, users) {
   for (const user of users) {
-    if (pendingIPLookups.size >= 4) break;
+    if ((store.users?.[user.id] === user ? squadResolver.pending : pendingIPLookups).size >= 4) break;
     scheduleIPAddressLookup(store, user, user.lastIPAddress);
   }
 }
@@ -968,6 +1022,8 @@ function ipFailureReason(user) {
   if (user.networkLookupStatus !== 'failed') return '';
   const msg = String(user.networkLookupError || '');
   if (!msg) return '未记录错误详情';
+  if (msg === 'Offline database unavailable') return '本地备用库暂时不可用';
+  if (msg === 'Offline lookup missed') return '主服务冷却或限速，备用库未命中';
   if (msg === 'ip_result_save_failed') return '查询结果保存失败';
   if (/timeout|timed out/i.test(msg)) return '查询超时';
   if (/fetch failed|ENOTFOUND|ECONNRESET/i.test(msg)) return '查询服务连接失败';
@@ -996,6 +1052,8 @@ function adminUserPublic(user) {
     networkDomain: user.networkDomain || "",
     networkLookupStatus: user.networkLookupStatus || "not_started",
     networkLookupError: ipFailureReason(user),
+    networkSource: user.networkLookupStatus === 'complete' ? user.squadNetworkSource || '历史记录' : '',
+    networkRetryAt: user.networkLookupStatus === 'failed' ? user.squadRetryAt || null : null,
     networkUpdatedAt: user.networkUpdatedAt || null,
     possibleAppleNetwork: Boolean(user.possibleAppleNetwork),
     appleNetworkNote: user.appleNetworkNote || "",
@@ -2867,22 +2925,24 @@ async function route(req, res) {
       if (!ipGeolocationEnabled) return jsonResponse(res,503,{error:'IP 地区解析未启用'});
       if (isPrivateIPAddress(user.lastIPAddress)) return jsonResponse(res,400,{error:'本地或内网 IP 无法解析国家地区'});
       const address = user.lastIPAddress;
+      if (product === 'squadlive') {
+        await refreshSquadNetwork(store,user,address);
+        if (user.lastIPAddress !== address) return jsonResponse(res,409,{error:'用户 IP 已变化，请刷新'});
+        if (user.networkLookupStatus !== 'complete') return jsonResponse(res,502,{error:'IP 解析失败 · ' + ipFailureReason(user)});
+        return jsonResponse(res,200,{updated:true,user:adminUserPublic(user)});
+      }
       user.networkLookupStatus = 'pending';
       try {
         const details = await lookupIPAddress(address);
         applyNetworkDetails(user,address,details);
         await saveStore(store);
         return jsonResponse(res,200,{updated:user.lastIPAddress===address,
-          user:product==='squadlive'?adminUserPublic(user):product==='sandbus'?sandBusPlayersReport(store,{user:id}).detail:productOperations(store,product).users.find(item=>item.id===id)});
+          user:product==='sandbus'?sandBusPlayersReport(store,{user:id}).detail:productOperations(store,product).users.find(item=>item.id===id)});
       } catch (error) {
         if (user.lastIPAddress === address) {
-          const saveFailed = product === 'squadlive' && user.networkLookupStatus === 'complete';
           user.networkLookupStatus='failed';
-          user.networkLookupError=saveFailed ? 'ip_result_save_failed' : String(error.message).slice(0,160);
+          user.networkLookupError=String(error.message).slice(0,160);
           user.networkUpdatedAt=new Date().toISOString(); await saveStore(store);
-        }
-        if (product === 'squadlive' && user.lastIPAddress === address) {
-          return jsonResponse(res,502,{error:'IP 解析失败 · ' + ipFailureReason(user)});
         }
         return jsonResponse(res,502,{error:'IP 地区解析暂时失败，请稍后重试'});
       }

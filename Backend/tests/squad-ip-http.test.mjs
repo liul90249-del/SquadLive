@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-test("SquadLive admin retry shows historical timeout and 429 then clears after success", { timeout: 15000 }, async () => {
+test("SquadLive admin retry recovers from a 429 using the local database", { timeout: 15000 }, async () => {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
   const { port } = probe.address();
@@ -26,10 +26,10 @@ test("SquadLive admin retry shows historical timeout and 429 then clears after s
     partnerAnonymousCredentials: { [createHash("sha256").update(credential).digest("hex")]: "anon_fixture" }
   }));
 
-  let succeed=false;
+  let calls=0;
   const mock = httpServer((req,res)=>{
-    if (!succeed) { res.writeHead(429); res.end(); return; }
-    res.end(JSON.stringify({success:true,connection:{org:"Apple Inc."}}));
+    calls++; res.writeHead(429,{"Retry-After":"600"}); res.end();
+
   }).listen(0,"127.0.0.1");
   await once(mock,"listening");
   const child = spawn(process.execPath, ["server.js"], {
@@ -58,15 +58,17 @@ test("SquadLive admin retry shows historical timeout and 429 then clears after s
     const profile = async () => (await (await call("/v1/admin/users/"+user.id,null,admin)).json()).user;
     assert.equal((await call(retry, {})).status,401);
     assert.equal((await profile()).networkLookupError,"查询超时");
-    const failure=await call(retry,{},admin);
-    assert.equal(failure.status,502);
-    assert.match((await failure.json()).error,/429/);
-    assert.match((await profile()).networkLookupError,/429/);
-    succeed=true;
     assert.equal((await call(retry,{},admin)).status,200);
+    assert.equal((await call(retry,{},admin)).status,200);
+    assert.equal(calls,1);
     const result=await profile();
+    assert.match(result.networkSource,/本地备用库.*限流/);
+    assert.equal(result.networkLookupStatus,"complete");
+    assert.equal(result.networkCountryCode,"US");
+    assert.equal(result.networkASN,"15169");
+    assert.equal(result.networkRetryAt,null);
     assert.equal(result.networkLookupError,"");
-    assert.equal(result.possibleAppleNetwork,true);
+    assert.equal(result.possibleAppleNetwork,false);
     assert.equal(result.coins,300);
   } finally {
     mock.close();
