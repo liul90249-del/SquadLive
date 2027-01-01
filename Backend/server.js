@@ -590,8 +590,9 @@ function scheduleIPAddressLookup(store, user, address) {
       return saveStore(store);
     }).catch((error) => {
       if (user.lastIPAddress !== address) return;
+      const saveFailed = store.users?.[user.id] === user && user.networkLookupStatus === 'complete';
       user.networkLookupStatus = 'failed';
-      user.networkLookupError = String(error.message || 'Lookup failed').slice(0,160);
+      user.networkLookupError = saveFailed ? 'ip_result_save_failed' : String(error.message || 'Lookup failed').slice(0,160);
       user.networkUpdatedAt = new Date().toISOString();
       saveStore(store).catch(() => {});
     });
@@ -605,8 +606,9 @@ function scheduleIPAddressLookup(store, user, address) {
     await saveStore(store);
   }).catch(async (error) => {
     if (user.lastIPAddress === address) {
+      const saveFailed = store.users?.[user.id] === user && user.networkLookupStatus === 'complete';
       user.networkLookupStatus = "failed";
-      user.networkLookupError = String(error.message || "Lookup failed").slice(0, 160);
+      user.networkLookupError = saveFailed ? 'ip_result_save_failed' : String(error.message || "Lookup failed").slice(0, 160);
       user.networkUpdatedAt = new Date().toISOString();
       await saveStore(store);
     }
@@ -962,6 +964,22 @@ function userPublic(user) {
   };
 }
 
+function ipFailureReason(user) {
+  if (user.networkLookupStatus !== 'failed') return '';
+  const msg = String(user.networkLookupError || '');
+  if (!msg) return '未记录错误详情';
+  if (msg === 'ip_result_save_failed') return '查询结果保存失败';
+  if (/timeout|timed out/i.test(msg)) return '查询超时';
+  if (/fetch failed|ENOTFOUND|ECONNRESET/i.test(msg)) return '查询服务连接失败';
+  const code = msg.match(/^IP lookup returned HTTP (\d{3})$/)?.[1];
+  if (code === '429') return '查询服务限流（HTTP 429）';
+  if (code) return '查询服务返回 HTTP ' + code;
+  if (/^reserved range|^invalid ip|^private range/i.test(msg)) return '查询服务不支持此地址段';
+  if (/rate limit|too many requests/i.test(msg)) return '查询服务限流';
+  if (/JSON/i.test(msg)) return '查询响应格式异常';
+  return '其他错误，需核对服务端日志';
+}
+
 function adminUserPublic(user) {
   return {
     ...userPublic(user),
@@ -977,6 +995,7 @@ function adminUserPublic(user) {
     networkISP: user.networkISP || "",
     networkDomain: user.networkDomain || "",
     networkLookupStatus: user.networkLookupStatus || "not_started",
+    networkLookupError: ipFailureReason(user),
     networkUpdatedAt: user.networkUpdatedAt || null,
     possibleAppleNetwork: Boolean(user.possibleAppleNetwork),
     appleNetworkNote: user.appleNetworkNote || "",
@@ -2857,8 +2876,13 @@ async function route(req, res) {
           user:product==='squadlive'?adminUserPublic(user):product==='sandbus'?sandBusPlayersReport(store,{user:id}).detail:productOperations(store,product).users.find(item=>item.id===id)});
       } catch (error) {
         if (user.lastIPAddress === address) {
-          user.networkLookupStatus='failed'; user.networkLookupError=String(error.message).slice(0,160);
+          const saveFailed = product === 'squadlive' && user.networkLookupStatus === 'complete';
+          user.networkLookupStatus='failed';
+          user.networkLookupError=saveFailed ? 'ip_result_save_failed' : String(error.message).slice(0,160);
           user.networkUpdatedAt=new Date().toISOString(); await saveStore(store);
+        }
+        if (product === 'squadlive' && user.lastIPAddress === address) {
+          return jsonResponse(res,502,{error:'IP 解析失败 · ' + ipFailureReason(user)});
         }
         return jsonResponse(res,502,{error:'IP 地区解析暂时失败，请稍后重试'});
       }
