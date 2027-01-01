@@ -1,3 +1,4 @@
+import {hlsLinks,firstSegments} from './story-hls.mjs'
 import OSS from 'ali-oss'
 import {appleWalletProof} from './story-wallet.mjs'
 
@@ -26,6 +27,15 @@ export function mediaLinks({env=process.env,verify=appleWalletProof(),client,now
    const oss=client??storage(env,'READ')
    if(!oss)return reject(503)
    const ttl=1800,expiresAt=Math.floor(now()/1000)+ttl
+   if(body.format==='hls' && release==='ep01-cut1' && environment==='Sandbox'){
+    const streams=hlsLinks(files,env,expiresAt)
+    if(streams){
+     if(body.probe===true && env.RENDER==='true'){
+      firstSegments(env,oss).then(rows=>console.log('DV_HLS_CHECK',JSON.stringify(rows))).catch(()=>{})
+     }
+     return {status:200,body:{expiresAt,urls:streams}}
+    }
+   }
    const urls=Object.fromEntries(await Promise.all([...new Set(files)].map(async file=>
     [file,await oss.signatureUrlV4('GET',ttl,{},'drama/'+release+'/'+file)])))
    return {status:200,body:{expiresAt,urls}}

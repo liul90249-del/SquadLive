@@ -1738,7 +1738,8 @@ const purgeStoryActivity=()=>Promise.all([expireInstalls(dataDir),expireInstalls
 purgeStoryActivity()
 setInterval(purgeStoryActivity,3600000).unref()
 const dramaPool=priorityPool()
-import {mediaLinks,videoProbe} from './story-media.mjs'
+import {playlist as dramaPlaylist} from './story-hls.mjs'
+import {mediaLinks,videoProbe,storage as dramaStorage} from './story-media.mjs'
 const dramaMedia=mediaLinks()
 const walletForDrama=storyWallet(dataDir,undefined,undefined,dramaPool)
 const drama=storyService(dataDir,undefined,undefined,undefined,dramaPool);
@@ -1756,6 +1757,15 @@ async function route(req, res) {
     if(!requireAdmin(req,res))return
     if(!allowWebReturnRequest(req,'storychat-media-check'))return jsonResponse(res,429,{error:'Slow down'})
     return jsonResponse(res,200,await videoProbe())
+  }
+  if(['GET','HEAD'].includes(req.method)&&url.pathname.startsWith('/v1/storychat/hls/')){
+    if(!allowWebReturnRequest(req,'storychat-hls'))return jsonResponse(res,429,{error:'Slow down'})
+    try {
+      const body=await dramaPlaylist(url,process.env,dramaStorage(process.env,'READ'))
+      if(!body)return jsonResponse(res,403,{error:'Video unavailable'})
+      res.writeHead(200,{'content-type':'application/vnd.apple.mpegurl','cache-control':'private, no-store','content-length':Buffer.byteLength(body)})
+      return res.end(req.method==='HEAD'?undefined:body)
+    } catch {return jsonResponse(res,503,{error:'Video unavailable'})}
   }
   if(req.method==='POST' && url.pathname==='/v1/storychat/media'){
     if(!allowWebReturnRequest(req,'storychat-media'))return jsonResponse(res,429,{error:'Slow down'})
