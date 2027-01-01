@@ -311,3 +311,21 @@ test('current questions are distinct from historical dialogue and two addressed 
  const result=await api.handle('turn',{chapter:'1',scene:'past',character:'ensemble',dialogueVersion:2,target:'vivian',text,history,tags:[]},'ip');
  assert.deepEqual(result.body.lines,lines);
 });
+
+import {filmContext as pausedContext} from '../story-ensemble.mjs'
+test('chapter one group at the choice knows the stakes but no future or private facts',()=>{
+ const b={scene:'now',chapter:'1',cue:'1#47',character:'ensemble',dialogueVersion:2,quote:'面对酒杯和针管',text:'如果我向教父求助呢？',tags:[],history:[]}
+ const context=pausedContext({...b,target:'dante'})
+ assert.deepEqual(context.order,['dante','lucas','vivian'])
+ const prompt=context.messages[0].content
+ for(const fact of ['third anniversary','adoptive father','vial of gland blood','No decision has been made','outwardly conciliatory'])assert.ok(prompt.includes(fact))
+ assert.doesNotMatch(prompt,/cedar|recording|shielding|Do not claim to have been physically present/)
+ for(const patch of [{cue:'1#0'},{cue:'1#46'},{character:'lucas'},{chapter:'2',cue:'2#47'}]){
+  assert.doesNotMatch(pausedContext({...b,...patch}).messages[0].content,/third anniversary/)
+ }
+ for(const cue of ['1-A#0','1-B#2','1-C#3']){
+  const scene=pausedContext({...b,cue}).messages[0].content
+  assert.match(scene,/third anniversary/)
+  assert.doesNotMatch(scene,/throwing wine|No decision has been made/)
+ }
+})
