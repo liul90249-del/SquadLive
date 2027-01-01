@@ -32,9 +32,9 @@ test('all master and variant links scoped; reject stale, forged and disabled ver
  }
 })
 test('CDN off until specifically enabled, only approved host and scoped paths',async()=>{
- const cfg={...env,DV_CDN_HOST:'dvmedia.cleann.top',DV_CDN_KEY:'dummy-key-for-testing'}
+ const cfg={...env,DV_CDN_HOST:'dvmedia.dailyme.help',DV_CDN_KEY:'dummy-key-for-testing'}
  assert.match(await segmentURL(cfg,client,'1',360,now,60),/aliyuncs/)
- assert.match(await segmentURL({...cfg,DV_CDN_READY:'sandbox'},client,'1',360,now,60),/^https:\/\/dvmedia\.cleann\.top\/drama\/ep01-hls1\/1-360\.ts\?auth_key=1800000000-0-0-[a-f0-9]{32}$/)
+ assert.match(await segmentURL({...cfg,DV_CDN_READY:'sandbox'},client,'1',360,now,60),/^https:\/\/dvmedia\.dailyme\.help\/drama\/ep01-hls1\/1-360\.ts\?test=60&auth_key=1800000000-0-0-[a-f0-9]{32}$/)
  await assert.rejects(segmentURL(cfg,client,'../',360,now,60))
 })
 import {firstSegments} from '../story-hls.mjs'
@@ -50,4 +50,25 @@ test('US sample strictly checks four fixed byte ranges only once',async()=>{
  assert.ok((await run()).every(r=>r.valid))
  await run()
  assert.equal(requests,4)
+})
+import {playableTarget} from '../story-hls.mjs'
+test('fallback to private origin if CDN does not enforce authorization',async()=>{
+ const cfg={...env,DV_CDN_HOST:'dvmedia.dailyme.help',DV_CDN_KEY:'dummy-key-for-testing',DV_CDN_READY:'sandbox'}
+ const url=await playableTarget(cfg,client,'1',360,now,60,async()=>new Response('bad',{status:200}))
+ assert.equal(new URL(url).hostname,'darkvow-video.oss-us-west-1.aliyuncs.com')
+})
+test('only admit the signed edge after 403 without type A and a valid signed 206',async()=>{
+ const {playableTarget}=await import('../story-hls.mjs?valid-edge')
+ const cfg={...env,DV_CDN_HOST:'dvmedia.dailyme.help',DV_CDN_KEY:'dummy-key-for-testing',DV_CDN_READY:'sandbox'}
+ const calls=[]
+ const url=await playableTarget(cfg,client,'1',540,now,60,async target=>{
+  calls.push(target)
+  if(!target.includes('&auth_key='))return new Response(null,{status:403})
+  const bytes=new Uint8Array(188);bytes[0]=71
+  return new Response(bytes,{status:206,headers:{'content-length':'188'}})
+ })
+ assert.equal(calls.length,2)
+ assert.equal(calls[1],url)
+ assert.ok(url.startsWith(calls[0]+'&auth_key='))
+ assert.equal(new URL(url).hostname,'dvmedia.dailyme.help')
 })

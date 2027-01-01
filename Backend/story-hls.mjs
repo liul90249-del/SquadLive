@@ -16,11 +16,16 @@ export function hlsLinks(files,env,exp){
 export async function segmentURL(env,oss,id,w,now,ttl){
  if(!Object.hasOwn(clips,id)||!sizes.includes(w))throw Error('unknown rendition')
  const path=prefix+id+'-'+w+'.ts'
- if(env.DV_CDN_READY==='sandbox'&&['dvmedia.cleann.top','dvmedia.dailyme.help'].includes(env.DV_CDN_HOST)&&env.DV_CDN_KEY?.length>=16){
-  // Alibaba CDN type A. Configure 1800s validity and private OSS origin.
+ if(env.DV_CDN_READY==='sandbox'&&env.DV_CDN_HOST==='dvmedia.dailyme.help'&&env.DV_CDN_KEY?.length>=16){
+  // Type A strips auth_key at the edge. Keep the V4 query for the private
+  // origin without granting an account-wide CDN role. Do not ignore query
+  // parameters or enable a second OSS authorization header at the edge.
+  const target=new URL(await oss.signatureUrlV4('GET',ttl,{},path.slice(1)))
+  if(target.origin!=='https://darkvow-video.oss-us-west-1.aliyuncs.com'||target.pathname!==path||!target.search)throw Error('Unexpected origin')
+  target.hostname=env.DV_CDN_HOST
   const key=now+'-0-0'
   const hash=createHash('md5').update(path+'-'+key+'-'+env.DV_CDN_KEY).digest('hex')
-  return 'https://'+env.DV_CDN_HOST+path+'?auth_key='+key+'-'+hash
+  return target.href+'&auth_key='+key+'-'+hash
  }
  return oss.signatureUrlV4('GET',ttl,{},path.slice(1))
 }
@@ -37,7 +42,7 @@ export async function playlist(url,env,oss,now=Math.floor(Date.now()/1000)){
    lines.push('#EXT-X-STREAM-INF:BANDWIDTH='+v.peak+',AVERAGE-BANDWIDTH='+v.mean+',RESOLUTION='+w+'x'+w*16/9+',FRAME-RATE=29.970,CODECS="avc1.4d401f,mp4a.40.2"',w+'.m3u8?expires='+exp+'&sig='+sig)
   }
  }else{
-  const target=await segmentURL(env,oss,id,Number(variant),now,exp-now)
+  const target=await playableTarget(env,oss,id,Number(variant),now,exp-now)
   lines.push('#EXT-X-TARGETDURATION:2','#EXT-X-MEDIA-SEQUENCE:0','#EXT-X-PLAYLIST-TYPE:VOD')
   let pos=0
   times.forEach((t,i)=>{
@@ -74,4 +79,29 @@ export function firstSegments(env,oss,request=globalThis.fetch){
   return rows
  })()
  return lastProbe
+}
+
+// Do not send clients to a new edge until we have observed both enforcement and range reads.
+let edgeCheck, edgeCheckedAt=0
+export async function playableTarget(env,oss,id,w,now,ttl,request=globalThis.fetch){
+ const url=await segmentURL(env,oss,id,w,now,ttl)
+ if(new URL(url).hostname!=='dvmedia.dailyme.help')return url
+ if(!edgeCheck||Date.now()-edgeCheckedAt>300000){
+  edgeCheckedAt=Date.now()
+  edgeCheck=(async()=>{
+   const unsigned=url.slice(0,url.lastIndexOf('&auth_key='))
+   const test=async target=>{
+    const response=await request(target,{redirect:'error',headers:{Range:'bytes=0-187'},signal:AbortSignal.timeout(2000)})
+    if(response.status!==206||response.headers.get('content-length')!=='188'){
+     await response.body?.cancel()
+     return response.status===403?'denied':'invalid'
+    }
+    return new Uint8Array(await response.arrayBuffer())[0]===71?'ready':'invalid'
+   }
+   // Valid origin signature alone must not grant access at the edge.
+   return await test(unsigned)==='denied'&&await test(url)==='ready'
+  })().catch(()=>false)
+ }
+ if(await edgeCheck)return url
+ return oss.signatureUrlV4('GET',ttl,{},prefix.slice(1)+id+'-'+w+'.ts')
 }
