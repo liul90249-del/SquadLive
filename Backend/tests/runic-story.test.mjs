@@ -193,3 +193,62 @@ test('Runic repairs count both provider attempts without double counting a looku
  assert.deepEqual([m.attempts,m.tokens,m.prompt_tokens,m.completion_tokens,m.prompt_cache_hit_tokens,m.prompt_cache_miss_tokens],[2,250,200,50,80,120])
  assert.equal(count,2)
 })
+test('An authorized missing lookup reports the UTC budget without creating a trial',async t=>{
+ let calls=0
+ const h=await setup(t,async()=>ok(++calls===1?'{"wrong":true}':example))
+ const fresh=lookup({...valid(),saveId:randomUUID()})
+ for(const response of [await h.post(fresh,'invalid'),await h.post({...fresh,saveId:'bad'})]){
+   assert.equal(response.headers.get('Runic-Remaining'),null)
+   assert.equal(response.headers.get('Runic-Reset'),null)
+ }
+ const miss=await h.post(fresh)
+ assert.equal(miss.status,404)
+ assert.equal(miss.headers.get('Runic-Remaining'),'60')
+ assert.equal(Number(miss.headers.get('Runic-Reset'))%86400,0)
+ assert.deepEqual(await readdir(h.directory),[])
+ assert.equal(calls,0)
+ assert.equal((await h.post(valid())).status,200)
+ assert.equal(calls,2)
+ const remaining=await h.post(fresh)
+ assert.equal(remaining.headers.get('Runic-Remaining'),'58')
+ assert.equal(calls,2)
+ h.busy()
+ const busy=await h.post(valid())
+ assert.equal(busy.status,429)
+ assert.equal(busy.headers.get('Retry-After'),null)
+})
+test('Daily exhaustion delays only new work and preserves saved replies across restart',async t=>{
+ let calls=0
+ const h=await setup(t,async()=>{calls++;return ok(example)})
+ const input={...valid(),saveId:randomUUID()}
+ const reply=await (await h.post(input)).json()
+ const file=join(h.directory,'runic-trial','journal.json')
+ const state=JSON.parse(await readFile(file,'utf8'))
+ const day=new Date().toISOString().slice(0,10)
+ state.usage[day].requests=60
+ const {writeFile}=await import('node:fs/promises')
+ await writeFile(file,JSON.stringify(state))
+ h.restart()
+ const next={...valid(),saveId:input.saveId}
+ const start=Date.now()
+ const full=await h.post(next)
+ assert.equal(full.status,429)
+ const seconds=Number(full.headers.get('Retry-After'))
+ const reset=Number(full.headers.get('Runic-Reset'))
+ assert.ok(seconds>=1 && seconds<=86400)
+ assert.equal(reset,(Math.floor(start/86400000)+1)*86400)
+ assert.ok(seconds<=Math.ceil(reset-start/1000) && seconds>=Math.ceil(reset-Date.now()/1000))
+ const miss=await h.post(lookup(next))
+ assert.equal(miss.status,404)
+ assert.equal(miss.headers.get('Runic-Remaining'),'0')
+ assert.deepEqual(JSON.parse(await readFile(file,'utf8')),state)
+ assert.deepEqual(await (await h.post(lookup(input))).json(),reply)
+ assert.deepEqual(await (await h.post(input)).json(),reply)
+ assert.equal(calls,1)
+ const saved=JSON.parse(await readFile(file,'utf8'))
+ saved.usage['2000-01-01']=saved.usage[day]
+ delete saved.usage[day]
+ await writeFile(file,JSON.stringify(saved))
+ assert.equal((await h.post(next)).status,200)
+ assert.equal(calls,2)
+})

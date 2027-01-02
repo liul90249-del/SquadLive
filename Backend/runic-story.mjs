@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 const hash = value => createHash('sha256').update(value).digest()
 const trialDigest = '542b4dcf4cc8f633439fbf7b893346365b7e5c80b058338bfba56cd6189239c2'
+const dailyAttempts=60
 const scenes = new Set(['storySeed','storyOpening','storyTalk','storyCheck','playerCard'])
 const bounded = (value,n) => typeof value==='string' && value.trim().length>0 && value.length<=n
 const reject = status => { throw Object.assign(new Error('Runic request failed'),{status}) }
@@ -140,11 +141,21 @@ export function createRunicRoute({directory,model,busy,env=process.env,transport
         }
         return found.reply?send(200,found.reply):send(424)
       }
-      if(lookup)return send(404)
+      // An authenticated miss can report the trial budget without starting a
+      // trial, reserving a turn, or contacting the provider. Replay stays free.
+      const now=Date.now()
+      const day=new Date(now).toISOString().slice(0,10)
+      const remaining=Math.max(0,dailyAttempts-(state.usage[day]?.requests??0))
+      const reset=(Math.floor(now/86400000)+1)*86400
+      if(lookup || remaining===0){
+        res.setHeader('Runic-Remaining',String(remaining))
+        res.setHeader('Runic-Reset',String(reset))
+        if(lookup)return send(404)
+        res.setHeader('Retry-After',String(Math.ceil(reset-now/1000)))
+        return send(429)
+      }
       if(busy())return send(429)
-      const day=new Date().toISOString().slice(0,10)
       const usage=state.usage[day]??={requests:0,completed:0,tokens:0}
-      if(usage.requests>=60)return send(429)
       usage.requests++
       const metrics={day,attempts:1,tokens:0,lookups:0,replays:0,recovered:false}
       state.turns[key]={hash:fingerprint,saveKey,metrics}
@@ -166,7 +177,7 @@ export function createRunicRoute({directory,model,busy,env=process.env,transport
         catch(error){
           // Only regenerate confirmed invalid structured output. A timeout,
           // ambiguous transport failure or replay must never trigger generation.
-          if(!error.formatFailure || usage.requests>=60 || busy() || Date.now()-began>7000)throw error
+          if(!error.formatFailure || usage.requests>=dailyAttempts || busy() || Date.now()-began>7000)throw error
           usage.requests++
           metrics.attempts++
           await save(state)
