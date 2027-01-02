@@ -72,3 +72,21 @@ test('No repeated charge after timeout, empty text or echoed response',async t=>
   assert.equal(calls,1)
  }
 })
+test('Structured responses keep private leads separate and answer directly',async t=>{
+ const data={narrative:'他答道：“昨天六点。”',actions:['听门外的脚步','查看怀表','检查门锁'],evidence:'表壳内有一张车票。'}
+ const h=await setup(t,async(_,o)=>{
+  assert.equal(JSON.parse(o.body).response_format.type,'json_object')
+  return ok(JSON.stringify(data))
+ })
+ for(const scene of ['storySeed','storyTalk']){
+  const res=await h.post({...valid(),scene,trace:scene==='storyTalk'})
+  assert.equal(res.status,200)
+  const lines=(await res.json()).text.split('\n')
+  assert.deepEqual(lines.slice(0,4),[data.narrative,...data.actions])
+  assert.equal(lines[4],(scene==='storyTalk'?'TRACE:':'')+data.evidence)
+ }
+ data.evidence=data.narrative
+ assert.equal((await h.post({...valid(),scene:'storySeed'})).status,502)
+ data.actions[1]='查看\n怀表'
+ assert.equal((await h.post(valid())).status,502)
+})
