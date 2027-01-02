@@ -7,9 +7,10 @@ const scenes = new Set(['storySeed','storyOpening','storyTalk','storyCheck','pla
 const bounded = (value,n) => typeof value==='string' && value.trim().length>0 && value.length<=n
 const reject = status => { throw Object.assign(new Error('Runic request failed'),{status}) }
 
+const isId=value=>typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
 function validate(body) {
   if(!body || !scenes.has(body.scene) || !['en','zh-Hans'].includes(body.language) ||
-    typeof body.id!=='string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(body.id) ||
+    !isId(body.id) ||
     !bounded(body.hero,60) || !bounded(body.setting,700) || !bounded(body.action,400) ||
     !Array.isArray(body.memory)||body.memory.length>12||body.memory.some(x=>!bounded(x,250))||
     !Array.isArray(body.history)||body.history.length>5||body.history.some(x=>!bounded(x,1200)))reject(400)
@@ -109,43 +110,77 @@ export function createRunicRoute({directory,model,busy,env=process.env,transport
     if(!access || !timingSafeEqual(hash(access),Buffer.from(verifier,'hex')))return send(401)
     if(env.RUNIC_DISABLED==='1'||!env.DEEPSEEK_API_KEY)return send(503)
     if(!req.headers['content-type']?.startsWith('application/json'))return send(415)
-    if(active||busy())return send(429)
+    if(active)return send(429)
     active=true
     try {
       let raw=''
       req.setEncoding('utf8')
       for await(const part of req){raw+=part;if(raw.length>20000)reject(413)}
-      const body=JSON.parse(raw),job=validate(body)
+      const body=JSON.parse(raw)
+      if(!isId(body?.id) || (body.saveId!==undefined && !isId(body.saveId)))return send(400)
+      // Never submit a lookup to the provider, including when no journal exists.
+      const saveKey=body.saveId && hash(body.saveId.toLowerCase()).toString('hex')
+      const lookup=body.scene==='lookup'
+      if(lookup && !saveKey)return send(400)
+      const job=validate(lookup?{...body,scene:body.originalScene}:body)
       const key=job.id.toLowerCase(), fingerprint=hash(JSON.stringify([job,body.die,body.bonus,body.dc])).toString('hex')
       const state=await load()
       // A trial expires after seven days even if a device credential is retained.
       if(Date.now()>state.started+7*86400000)return send(403)
       const found=state.turns[key]
       if(found){
+        if(found.saveKey && found.saveKey!==saveKey)return send(409)
+        // Legacy jobs require the full original payload to recover after an upgrade.
+        if(lookup && !found.saveKey)return send(404)
         if(found.hash!==fingerprint)return send(409)
+        if(found.metrics){
+          found.metrics[lookup?'lookups':'replays']++
+          if(found.reply)found.metrics.recovered=true
+          await save(state)
+        }
         return found.reply?send(200,found.reply):send(424)
       }
+      if(lookup)return send(404)
+      if(busy())return send(429)
       const day=new Date().toISOString().slice(0,10)
       const usage=state.usage[day]??={requests:0,completed:0,tokens:0}
       if(usage.requests>=60)return send(429)
       usage.requests++
-      state.turns[key]={hash:fingerprint}
+      const metrics={day,attempts:1,tokens:0,lookups:0,replays:0,recovered:false}
+      state.turns[key]={hash:fingerprint,saveKey,metrics}
+      const recordUsage=u=>{
+        const tokens=Number(u?.total_tokens)||0
+        usage.tokens+=tokens
+        metrics.tokens+=tokens
+        for(const field of ['prompt_tokens','completion_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens']){
+          if(Number.isSafeInteger(u?.[field]) && u[field]>=0)metrics[field]=(metrics[field]??0)+u[field]
+        }
+      }
       await save(state)
       const generate=provider({key:env.DEEPSEEK_API_KEY,model:env.RUNIC_DEEPSEEK_MODEL||model,transport,
-        onUsage:u=>{usage.tokens+=Number(u?.total_tokens)||0}})
+        onUsage:recordUsage})
       const began=Date.now()
       let text
-      try{text=await generate(JSON.stringify(job))}
-      catch(error){
-        // Only regenerate confirmed invalid structured output. A timeout,
-        // ambiguous transport failure or replay must never trigger generation.
-        if(!error.formatFailure || usage.requests>=60 || busy() || Date.now()-began>7000)throw error
-        usage.requests++
+      try {
+        try{text=await generate(JSON.stringify(job))}
+        catch(error){
+          // Only regenerate confirmed invalid structured output. A timeout,
+          // ambiguous transport failure or replay must never trigger generation.
+          if(!error.formatFailure || usage.requests>=60 || busy() || Date.now()-began>7000)throw error
+          usage.requests++
+          metrics.attempts++
+          await save(state)
+          const repair=provider({key:env.DEEPSEEK_API_KEY,model:env.RUNIC_DEEPSEEK_MODEL||model,transport,timeout:9500,
+            onUsage:recordUsage})
+          text=await repair(JSON.stringify({...job,repair:'Use fields narrative, actions and evidence. Each field is plain text except actions, an array of three different strings.'}))
+        }
+      } catch(error){
+        metrics.durationMs=Date.now()-began
+        metrics.failed=true
         await save(state)
-        const repair=provider({key:env.DEEPSEEK_API_KEY,model:env.RUNIC_DEEPSEEK_MODEL||model,transport,timeout:9500,
-          onUsage:u=>{usage.tokens+=Number(u?.total_tokens)||0}})
-        text=await repair(JSON.stringify({...job,repair:'Use fields narrative, actions and evidence. Each field is plain text except actions, an array of three different strings.'}))
+        throw error
       }
+      metrics.durationMs=Date.now()-began
       const reply={id:job.id,verdict:job.verdict,source:'deepseek',text}
       usage.completed++
       state.turns[key].reply=reply

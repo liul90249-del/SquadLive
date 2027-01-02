@@ -107,3 +107,89 @@ test('Repair malformed structured fields once within quota and cache the result'
  const journal=JSON.parse(await readFile(join(h.directory,'runic-trial','journal.json'),'utf8'))
  assert.equal(Object.values(journal.usage)[0].requests,2)
 })
+
+const lookup=job=>({...job,scene:'lookup',originalScene:job.scene})
+test('Runic lookup is read-only for missing actions and scoped to the same save and payload',async t=>{
+ let calls=0
+ const h=await setup(t,async(_,options)=>{
+  calls++
+  assert.ok(!options.body.includes('saveId'))
+  return ok(example)
+ })
+ const a={...valid(),saveId:randomUUID()},b={...valid(),saveId:randomUUID()}
+ assert.equal((await h.post(lookup(a))).status,404)
+ assert.equal((await h.post(lookup(valid()))).status,400)
+ assert.equal((await h.post({...a,saveId:'invalid'})).status,400)
+ assert.deepEqual(await readdir(h.directory),[])
+ const answer=await (await h.post(a)).json()
+ assert.equal(answer.text,example)
+ assert.equal((await h.post(b)).status,200)
+ h.restart()
+ assert.equal((await h.post(lookup({...a,saveId:b.saveId}))).status,409)
+ assert.equal((await h.post({...a,saveId:undefined})).status,409)
+ assert.equal((await h.post(lookup({...a,action:'另一件事'}))).status,409)
+ h.busy()
+ assert.deepEqual(await (await h.post(lookup(a))).json(),answer)
+ assert.deepEqual(await (await h.post(a)).json(),answer)
+ assert.equal(calls,2)
+ const file=await readFile(join(h.directory,'runic-trial','journal.json'),'utf8')
+ assert.ok(!file.includes(a.saveId))
+ const {turns,usage}=JSON.parse(file)
+ assert.notEqual(turns[a.id].saveKey,turns[b.id].saveKey)
+ const metrics=turns[a.id].metrics
+ assert.equal(metrics.attempts,1)
+ assert.equal(metrics.tokens,125)
+ assert.equal(metrics.lookups,1)
+ assert.equal(metrics.replays,1)
+ assert.equal(metrics.recovered,true)
+ assert.ok(metrics.durationMs>=0)
+ assert.equal(turns[b.id].metrics.recovered,false)
+ assert.equal(Object.values(usage)[0].requests,2)
+})
+test('Runic empty provider answer records usage once and lookup never regenerates it',async t=>{
+ let calls=0
+ const h=await setup(t,async()=>{calls++;return ok('')})
+ const job={...valid(),saveId:randomUUID()}
+ assert.equal((await h.post(job)).status,502)
+ h.restart()
+ assert.equal((await h.post(lookup(job))).status,424)
+ assert.equal((await h.post(job)).status,424)
+ assert.equal(calls,1)
+ const {turns}=JSON.parse(await readFile(join(h.directory,'runic-trial','journal.json'),'utf8'))
+ assert.equal(turns[job.id].metrics.tokens,125)
+ assert.equal(turns[job.id].metrics.failed,true)
+ assert.equal(turns[job.id].metrics.recovered,false)
+})
+test('Runic upgraded save can recover an older journal only by proving the complete payload',async t=>{
+ let calls=0
+ const h=await setup(t,async()=>{calls++;return ok(example)})
+ const old=valid()
+ const result=await (await h.post(old)).json()
+ const filename=join(h.directory,'runic-trial','journal.json')
+ const journal=JSON.parse(await readFile(filename,'utf8'))
+ delete journal.turns[old.id].metrics
+ const {writeFile}=await import('node:fs/promises')
+ await writeFile(filename,JSON.stringify(journal))
+ h.restart()
+ const upgraded={...old,saveId:randomUUID()}
+ assert.equal((await h.post(lookup(upgraded))).status,404)
+ assert.equal((await h.post({...upgraded,action:'我改主意了'})).status,409)
+ assert.deepEqual(await (await h.post(upgraded)).json(),result)
+ assert.equal(calls,1)
+})
+test('Runic repairs count both provider attempts without double counting a lookup',async t=>{
+ let count=0
+ const h=await setup(t,async()=>{
+   const body=await ok(++count===1?'{"wrong":true}':example).json()
+   body.usage={total_tokens:125,prompt_tokens:100,completion_tokens:25,prompt_cache_hit_tokens:40,prompt_cache_miss_tokens:60}
+   return {ok:true,json:async()=>body}
+ })
+ const b={...valid(),saveId:randomUUID(),scene:'storyCheck',die:3,bonus:1,dc:13}
+ assert.equal((await h.post(b)).status,200)
+ assert.equal((await h.post(lookup({...b,die:4}))).status,409)
+ assert.equal((await (await h.post(lookup(b))).json()).verdict,'Setback')
+ const {turns}=JSON.parse(await readFile(join(h.directory,'runic-trial','journal.json'),'utf8'))
+ const m=turns[b.id].metrics
+ assert.deepEqual([m.attempts,m.tokens,m.prompt_tokens,m.completion_tokens,m.prompt_cache_hit_tokens,m.prompt_cache_miss_tokens],[2,250,200,50,80,120])
+ assert.equal(count,2)
+})
