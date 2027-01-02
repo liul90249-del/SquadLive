@@ -3101,7 +3101,17 @@ async function route(req, res) {
   return jsonResponse(res, 404, { error: "Not found" });
 }
 
+// Isolate the Runic trial from the live request queue, wallet and metrics.
+let runicRoute
 const server = http.createServer((req, res) => {
+  if (req.url === "/v1/runic/turn") {
+    runicRoute ??= import("./runic-story.mjs").then(({createRunicRoute}) =>
+      createRunicRoute({directory:dataDir,model:deepSeekModel,busy:()=>activeAIRequests >= aiMaxConcurrency}))
+    runicRoute.then(handle=>handle(req,res)).catch(()=> {
+      if (!res.headersSent) jsonResponse(res,503,{error:"Runic unavailable"})
+    })
+    return
+  }
   res.once("finish", () => {
     getStore().then((store) => {
       const usage = dailyUsage(store);
