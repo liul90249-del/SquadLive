@@ -90,3 +90,20 @@ test('Structured responses keep private leads separate and answer directly',asyn
  data.actions[1]='查看\n怀表'
  assert.equal((await h.post(valid())).status,502)
 })
+test('Keep dialogue without an optional clue and normalize paragraphs',async t=>{
+ const data={narrative:'他摇摇头。\n“我没见过他。”',actions:['走近柜台','查看怀表','听脚步']}
+ const h=await setup(t,async()=>ok(JSON.stringify(data)))
+ const res=await h.post({...valid(),trace:true})
+ assert.equal(res.status,200)
+ assert.deepEqual((await res.json()).text.split('\n'),['他摇摇头。“我没见过他。”',...data.actions])
+})
+test('Repair malformed structured fields once within quota and cache the result',async t=>{
+ let calls=0
+ const h=await setup(t,async()=>ok(++calls===1?'{"wrong":true}':example))
+ const b=valid()
+ assert.equal((await h.post(b)).status,200)
+ assert.equal((await h.post(b)).status,200)
+ assert.equal(calls,2)
+ const journal=JSON.parse(await readFile(join(h.directory,'runic-trial','journal.json'),'utf8'))
+ assert.equal(Object.values(journal.usage)[0].requests,2)
+})

@@ -39,10 +39,12 @@ function unpack(text,job){
   let obj
   try{obj=JSON.parse(text)}catch{reject(502)}
   if(!Array.isArray(obj.actions)||obj.actions.length!==3)reject(502)
-  const lines=[obj.narrative,...obj.actions]
+  const clean=value=>typeof value==='string'?value.replace(/[\r\n]+/g,job.language==='zh-Hans'?'':' ').trim():value
+  const lines=[clean(obj.narrative),...obj.actions]
   if(lines.some((s,i)=>!bounded(s,i?100:650)||/[\r\n]/.test(s)))reject(502)
   if(job.scene==='storySeed'||job.trace){
-    const fact=obj.evidence
+    const fact=clean(obj.evidence)
+    if(job.scene!=='storySeed' && (!bounded(fact,240)||fact.trim().length<5))return lines.map(s=>s.trim()).join('\n')
     if(!bounded(fact,240)||fact.trim().length<5||/[\r\n]/.test(fact)||lines.some(s=>s.includes(fact.trim())))reject(502)
     lines.push((job.scene==='storySeed'?'':'TRACE:')+fact.trim())
   }
@@ -63,13 +65,18 @@ function provider({key,model,transport=fetch,timeout=16000,onUsage}) {
     onUsage?.(data.usage)
     let text=choice?.message?.content?.trim()
     if(choice?.finish_reason!=='stop'||!text||text.length>1500||/<\/?think>/i.test(text))reject(502)
-    if(job.scene!=="playerCard")text=unpack(text,job)
+    const structured=text.startsWith('{') && job.scene!=='playerCard'
+    if(structured){
+      try{text=unpack(text,job)}
+      catch(error){error.formatFailure=true;throw error}
+    }
     const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
     if(job.scene==='playerCard'){
       if(lines.length!==1||text.split('|').length!==3||text.split('|')[0].trim()!==job.hero)reject(502)
     }else {
-      if(lines.length!==(job.scene==='storySeed'||job.trace?5:4)||new Set(lines.slice(1,4)).size!==3)reject(502)
-      if(job.trace&&!/^TRACE[:：]/.test(lines[4]))reject(502)
+      const optional=structured&&job.trace&&job.scene!=='storySeed'&&lines.length===4
+      if((!optional&&lines.length!==(job.scene==='storySeed'||job.trace?5:4))||new Set(lines.slice(1,4)).size!==3)reject(502)
+      if(job.trace&&!optional&&!/^TRACE[:：]/.test(lines[4]))reject(502)
       if(job.history.some(h=>h.includes(lines[0]) || lines[0].split(/[。！？.!?]/).some(s=>s.trim().length>=14 && h.includes(s.trim()))))reject(502)
     }
     return text
@@ -126,7 +133,19 @@ export function createRunicRoute({directory,model,busy,env=process.env,transport
       await save(state)
       const generate=provider({key:env.DEEPSEEK_API_KEY,model:env.RUNIC_DEEPSEEK_MODEL||model,transport,
         onUsage:u=>{usage.tokens+=Number(u?.total_tokens)||0}})
-      const text=await generate(JSON.stringify(job))
+      const began=Date.now()
+      let text
+      try{text=await generate(JSON.stringify(job))}
+      catch(error){
+        // Only regenerate confirmed invalid structured output. A timeout,
+        // ambiguous transport failure or replay must never trigger generation.
+        if(!error.formatFailure || usage.requests>=60 || busy() || Date.now()-began>7000)throw error
+        usage.requests++
+        await save(state)
+        const repair=provider({key:env.DEEPSEEK_API_KEY,model:env.RUNIC_DEEPSEEK_MODEL||model,transport,timeout:9500,
+          onUsage:u=>{usage.tokens+=Number(u?.total_tokens)||0}})
+        text=await repair(JSON.stringify({...job,repair:'Use fields narrative, actions and evidence. Each field is plain text except actions, an array of three different strings.'}))
+      }
       const reply={id:job.id,verdict:job.verdict,source:'deepseek',text}
       usage.completed++
       state.turns[key].reply=reply
